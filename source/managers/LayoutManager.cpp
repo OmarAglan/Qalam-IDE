@@ -245,6 +245,10 @@ void LayoutManager::loadFolders(const QStringList &paths)
         if (not path.isEmpty() and QDir(path).exists()) existingPaths.push_back(path);
     }
     if (not existingPaths.isEmpty()) {
+        if (m_panelArea and m_panelArea->terminal()) {
+            m_panelArea->terminal()->setWorkingDirectory(existingPaths.constFirst());
+        }
+
         // Update sidebar with folder path and show it
         if (m_sidebar and m_sidebar->explorerView()) {
             m_sidebar->explorerView()->setRootPaths(existingPaths);

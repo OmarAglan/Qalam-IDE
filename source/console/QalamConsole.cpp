@@ -251,6 +251,7 @@ void QalamConsole::startCmd()
 
     m_expectedStop = false;
     m_arbshActive = false;
+    m_process->setWorkingDirectory(m_workingDirectory);
     if (Constants::settings().value(Constants::SettingsKeyConsoleShell).toString()
         == QStringLiteral("arbsh")) {
         const QString arbsh = findArbSh();
@@ -398,6 +399,14 @@ QString QalamConsole::findArbSh()
         return QFileInfo(configured).isExecutable() ? configured : QString();
     }
     return QStandardPaths::findExecutable(QStringLiteral("arbsh"));
+}
+
+void QalamConsole::setWorkingDirectory(const QString &path)
+{
+    if (path == m_workingDirectory) return;
+    m_workingDirectory = path;
+    // A stopped shell means a build or run owns the panel; it restarts here when that ends.
+    if (m_process->state() != QProcess::NotRunning) restartShell();
 }
 
 void QalamConsole::setUseArbSh(bool useArbSh)

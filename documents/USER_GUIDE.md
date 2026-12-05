@@ -102,7 +102,8 @@ and program output without opening a separate Windows console window.
   Kit installs it there) or at `QALAM_ARBSH_PATH`, and falls back to the system
   shell with a note if it is missing. ArbSh runs on pipes with the Eco tools
   on its `PATH`, so `تشغيل` builds and runs a Baa file or Takween project from
-  the panel; the prompt row is its input line, and full-screen programs and
+  the panel. Either shell starts in the first open folder, and an idle shell
+  restarts there when you open another; the prompt row is its input line, and full-screen programs and
   Tab completion still need the standalone ArbSh terminal.
 - The session bar reports whether the shell or program is starting, ready,
   running, stopped, or failed. Its controls clear, stop, or restart the shell.

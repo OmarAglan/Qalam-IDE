@@ -145,3 +145,71 @@ jobs:
         with:
           name: Qalam-AppImage-x86_64
           path: dist/appimage/
+
+  # Qalam's console panel hosting a real ArbSh that builds and runs a Takween
+  # project (E2.2 gate). Baa, Nazm and Takween follow ArbSh's own CI pins.
+  arbsh-hosted:
+    name: Linux / ArbSh hosted تشغيل
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: RuqoomTech/ArbSh
+          ref: effd5f2d4c1692e05fed48d6392eb718a5e998d9
+          path: ecosystem/ArbSh
+      - uses: actions/checkout@v4
+        with:
+          repository: OmarAglan/Baa
+          ref: e418bc1d153a8bb431371942ce18f2f029b9ec7f
+          path: ecosystem/Baa
+      - uses: actions/checkout@v4
+        with:
+          repository: OmarAglan/Nazm
+          ref: f58faf061278a610720881bde015f6e70bcbd0c7
+          path: ecosystem/Nazm
+      - uses: actions/checkout@v4
+        with:
+          repository: OmarAglan/Takween
+          ref: 6ee36fe20330918c82fa3291110dbd1b7b244e61
+          path: ecosystem/Takween
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake libgl1-mesa-dev libxkbcommon-dev
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: ecosystem/ArbSh/global.json
+      - name: Install Qt 6.10.2
+        run: |
+          python -m pip install aqtinstall
+          python -m aqt install-qt -O "$RUNNER_TEMP/Qt" linux desktop 6.10.2 linux_gcc_64
+          echo "QALAM_QT_DIR=$RUNNER_TEMP/Qt/6.10.2/gcc_64" >> "$GITHUB_ENV"
+      - name: Build Baa, Nazm, Takween, and ArbSh
+        shell: pwsh
+        run: |
+          cmake -S ecosystem/Baa -B ecosystem/Baa/build-eco -DCMAKE_BUILD_TYPE=Release
+          cmake --build ecosystem/Baa/build-eco --parallel 2
+          cmake -S ecosystem/Nazm -B ecosystem/Nazm/build-eco -DCMAKE_BUILD_TYPE=Release
+          cmake --build ecosystem/Nazm/build-eco --parallel 2
+          ./ecosystem/Takween/scripts/build_takween.ps1 `
+            -BaaPath "$env:GITHUB_WORKSPACE/ecosystem/Baa/build-eco/baa" `
+            -BaaStdlibPath "$env:GITHUB_WORKSPACE/ecosystem/Baa/stdlib"
+          dotnet build ecosystem/ArbSh/src_csharp/ArbSh.Console --configuration Release
+      - name: Build Qalam's console test
+        run: |
+          cmake -S . -B build/eco -DCMAKE_BUILD_TYPE=Release -DQALAM_BUILD_TESTS=ON \
+            -DCMAKE_PREFIX_PATH="$QALAM_QT_DIR"
+          cmake --build build/eco --parallel "$(nproc)" --target test_qalam_console
+      - name: Run تشغيل through ArbSh in Qalam's console
+        run: |
+          eco="$GITHUB_WORKSPACE/ecosystem"
+          export PATH="$eco/Takween/dist/bin:$eco/Baa/build-eco:$eco/Nazm/build-eco:$PATH"
+          export BAA_STDLIB="$eco/Baa/stdlib"
+          export QALAM_ARBSH_PATH="$eco/ArbSh/src_csharp/ArbSh.Console/bin/Release/net10.0/arbsh"
+          export QALAM_ECO_INTEGRATION=1 QT_QPA_PLATFORM=offscreen
+          build/eco/tests/test_qalam_console runsATakweenProjectThroughArbSh restartsTheShellInTheOpenFolder

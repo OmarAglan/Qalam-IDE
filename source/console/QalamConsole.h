@@ -26,6 +26,7 @@ public:
     void appendPlainTextThreadSafe(const QString &text); // thread-safe append
     void beginTask(const QString &title);
     void setUseArbSh(bool useArbSh);    // choose the shell profile and restart
+    void setWorkingDirectory(const QString &path); // the open folder; restarts an idle shell there
     bool usesArbSh() const { return m_arbshActive; }
     static QString findArbSh();         // QALAM_ARBSH_PATH, then PATH
 
@@ -67,6 +68,7 @@ private:
     bool m_autoscroll{};
     bool m_expectedStop{};
     bool m_arbshActive{};
+    QString m_workingDirectory{};
 
     QString shellTitle() const;
 

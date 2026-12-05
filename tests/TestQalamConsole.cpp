@@ -1,7 +1,11 @@
 #include "QalamConsole.h"
 #include "Constants.h"
 
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QPlainTextEdit>
+#include <QTemporaryDir>
 #include <QFrame>
 #include <QLabel>
 #include <QLineEdit>
@@ -41,6 +45,8 @@ private slots:
     void presentsAnIntegratedInteractiveTerminal();
     void fallsBackToTheSystemShellWithoutArbSh();
     void startsTheArbShProfileWhenSelected();
+    void restartsTheShellInTheOpenFolder();
+    void runsATakweenProjectThroughArbSh();
 };
 
 void TestQalamConsole::preservesArabicAcrossSplitAnsiSequences()
@@ -215,6 +221,68 @@ void TestQalamConsole::startsTheArbShProfileWhenSelected()
     console.stopCmd();
     Constants::settings().remove(Constants::SettingsKeyConsoleShell);
     qunsetenv("QALAM_ARBSH_PATH");
+}
+
+void TestQalamConsole::restartsTheShellInTheOpenFolder()
+{
+    QTemporaryDir folder(QDir::tempPath() + QStringLiteral("/مجلد قلم XXXXXX"));
+    QVERIFY(folder.isValid());
+    QalamConsole console;
+    console.startCmd();
+    console.setWorkingDirectory(folder.path());
+
+    auto *input = console.findChild<QLineEdit *>(QStringLiteral("consoleInput"));
+#if defined(Q_OS_WIN)
+    input->setText(QStringLiteral("cd"));
+#else
+    input->setText(QStringLiteral("pwd"));
+#endif
+    QTest::keyClick(input, Qt::Key_Return);
+    const QString expected = QFileInfo(folder.path()).fileName();
+    QTRY_VERIFY_WITH_TIMEOUT(
+        (flushConsole(console), consoleOutput(console)->toPlainText().contains(expected)), 10000);
+    console.stopCmd();
+}
+
+void TestQalamConsole::runsATakweenProjectThroughArbSh()
+{
+    // Needs a real arbsh at QALAM_ARBSH_PATH and baa, نظم and تكوين on PATH; CI's eco job sets them.
+    if (qEnvironmentVariable("QALAM_ECO_INTEGRATION") != QStringLiteral("1")) {
+        QSKIP("Set QALAM_ECO_INTEGRATION=1 with a real arbsh and the Eco toolchain.");
+    }
+    QVERIFY2(not QalamConsole::findArbSh().isEmpty(), "QALAM_ARBSH_PATH must name arbsh");
+
+    QTemporaryDir root(QDir::tempPath() + QStringLiteral("/قلم أربش XXXXXX"));
+    QVERIFY(root.isValid());
+    const QString project = root.filePath(QStringLiteral("مشروع"));
+    QVERIFY(QDir().mkpath(project + QStringLiteral("/المصدر")));
+    const auto write = [](const QString &path, const QString &text) {
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(text.toUtf8());
+    };
+    write(project + QStringLiteral("/مشروع.تكوين"),
+          QStringLiteral("الاسم: مشروع_قلم\nالإصدار: 1.0.0\nالنوع: تنفيذي\n"
+                         "المصدر: المصدر/\nالمخرج: بناء/\nملفات: الرئيسية.baa\n"));
+    write(project + QStringLiteral("/المصدر/الرئيسية.baa"),
+          QStringLiteral("صحيح الرئيسية() {\n    اطبع \"مرحباً من لوحة قلم\".\n    إرجع ٠.\n}\n"));
+
+    QalamConsole console;
+    console.setWorkingDirectory(project);
+    console.setUseArbSh(true);
+    QVERIFY(console.usesArbSh());
+
+    auto *input = console.findChild<QLineEdit *>(QStringLiteral("consoleInput"));
+    input->setText(QStringLiteral("تشغيل"));
+    QTest::keyClick(input, Qt::Key_Return);
+    QTRY_VERIFY2_WITH_TIMEOUT(
+        (flushConsole(console),
+         consoleOutput(console)->toPlainText().contains(QStringLiteral("مرحباً من لوحة قلم"))),
+        qPrintable(consoleOutput(console)->toPlainText()), 120000);
+
+    console.setUseArbSh(false);
+    console.stopCmd();
+    Constants::settings().remove(Constants::SettingsKeyConsoleShell);
 }
 
 QTEST_MAIN(TestQalamConsole)
