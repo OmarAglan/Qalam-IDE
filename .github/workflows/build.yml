@@ -196,6 +196,8 @@ jobs:
           cmake --build ecosystem/Baa/build-eco --parallel 2
           cmake -S ecosystem/Nazm -B ecosystem/Nazm/build-eco -DCMAKE_BUILD_TYPE=Release
           cmake --build ecosystem/Nazm/build-eco --parallel 2
+          # Baa assembles through Nazm's «نظم» launcher found on PATH.
+          $env:PATH = "$env:GITHUB_WORKSPACE/ecosystem/Baa/build-eco:$env:GITHUB_WORKSPACE/ecosystem/Nazm/build-eco:$env:PATH"
           ./ecosystem/Takween/scripts/build_takween.ps1 `
             -BaaPath "$env:GITHUB_WORKSPACE/ecosystem/Baa/build-eco/baa" `
             -BaaStdlibPath "$env:GITHUB_WORKSPACE/ecosystem/Baa/stdlib"
