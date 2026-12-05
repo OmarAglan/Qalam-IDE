@@ -104,7 +104,8 @@ and program output without opening a separate Windows console window.
   on its `PATH`, so `تشغيل` builds and runs a Baa file or Takween project from
   the panel. Either shell starts in the first open folder, and an idle shell
   restarts there when you open another; the prompt row is its input line, and full-screen programs and
-  Tab completion still need the standalone ArbSh terminal.
+  Tab completion still need the standalone ArbSh terminal. The stop button
+  ends ArbSh together with every program it started.
 - The session bar reports whether the shell or program is starting, ready,
   running, stopped, or failed. Its controls clear, stop, or restart the shell.
 - During F5 execution, the prompt row sends typed input directly to the running

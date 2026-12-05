@@ -309,7 +309,14 @@ void QalamConsole::stopCmd()
     if (m_process->state() != QProcess::NotRunning) {
         m_expectedStop = true;
         m_process->terminate();
-        if (!m_process->waitForFinished(500)) {
+        // On Linux terminate() sends SIGTERM and ArbSh ends the running command's process
+        // group before exiting; on Windows killing it closes its Job Objects, which ends them.
+#if defined(Q_OS_WIN)
+        const int grace = 500;
+#else
+        const int grace = m_arbshActive ? 8000 : 500;
+#endif
+        if (!m_process->waitForFinished(grace)) {
             m_process->kill();
             m_process->waitForFinished(200);
         }

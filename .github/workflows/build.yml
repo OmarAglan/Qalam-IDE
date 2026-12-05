@@ -157,7 +157,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: RuqoomTech/ArbSh
-          ref: effd5f2d4c1692e05fed48d6392eb718a5e998d9
+          ref: 94753c2850d7a81390b420a5268bd3d930163af4
           path: ecosystem/ArbSh
       - uses: actions/checkout@v4
         with:
@@ -214,4 +214,5 @@ jobs:
           export BAA_STDLIB="$eco/Baa/stdlib"
           export QALAM_ARBSH_PATH="$eco/ArbSh/src_csharp/ArbSh.Console/bin/Release/net10.0/arbsh"
           export QALAM_ECO_INTEGRATION=1 QT_QPA_PLATFORM=offscreen
-          build/eco/tests/test_qalam_console runsATakweenProjectThroughArbSh restartsTheShellInTheOpenFolder
+          build/eco/tests/test_qalam_console runsATakweenProjectThroughArbSh \
+            stoppingArbShLeavesNoChildProcess restartsTheShellInTheOpenFolder

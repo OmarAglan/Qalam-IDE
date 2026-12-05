@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QProcess>
 #include <QPlainTextEdit>
 #include <QTemporaryDir>
 #include <QFrame>
@@ -47,6 +48,7 @@ private slots:
     void startsTheArbShProfileWhenSelected();
     void restartsTheShellInTheOpenFolder();
     void runsATakweenProjectThroughArbSh();
+    void stoppingArbShLeavesNoChildProcess();
 };
 
 void TestQalamConsole::preservesArabicAcrossSplitAnsiSequences()
@@ -279,6 +281,56 @@ void TestQalamConsole::runsATakweenProjectThroughArbSh()
         (flushConsole(console),
          consoleOutput(console)->toPlainText().contains(QStringLiteral("مرحباً من لوحة قلم"))),
         qPrintable(consoleOutput(console)->toPlainText()), 120000);
+
+    console.setUseArbSh(false);
+    console.stopCmd();
+    Constants::settings().remove(Constants::SettingsKeyConsoleShell);
+}
+
+namespace {
+// Whether a process whose command line contains marker is running.
+bool processWithMarkerRunning(const QString &marker)
+{
+    QProcess probe;
+#if defined(Q_OS_WIN)
+    probe.start(QStringLiteral("powershell"),
+                {QStringLiteral("-NoProfile"), QStringLiteral("-Command"),
+                 QStringLiteral("@(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*%1*' "
+                                "-and $_.Name -ne 'powershell.exe' }).Count").arg(marker)});
+    probe.waitForFinished(30000);
+    return QString::fromUtf8(probe.readAllStandardOutput()).trimmed().toInt() > 0;
+#else
+    probe.start(QStringLiteral("pgrep"), {QStringLiteral("-f"), marker});
+    probe.waitForFinished(10000);
+    return probe.exitCode() == 0;
+#endif
+}
+}
+
+void TestQalamConsole::stoppingArbShLeavesNoChildProcess()
+{
+    if (qEnvironmentVariable("QALAM_ECO_INTEGRATION") != QStringLiteral("1")) {
+        QSKIP("Set QALAM_ECO_INTEGRATION=1 with a real arbsh.");
+    }
+#if defined(Q_OS_WIN)
+    const QString command = QStringLiteral("ping -n 4242 127.0.0.1");
+    const QString marker = QStringLiteral("-n 4242 127.0.0.1");
+#else
+    const QString command = QStringLiteral("sleep 4242");
+    const QString marker = command;
+#endif
+    QVERIFY(not processWithMarkerRunning(marker));
+
+    QalamConsole console;
+    console.setUseArbSh(true);
+    QVERIFY(console.usesArbSh());
+    auto *input = console.findChild<QLineEdit *>(QStringLiteral("consoleInput"));
+    input->setText(command);
+    QTest::keyClick(input, Qt::Key_Return);
+    QTRY_VERIFY_WITH_TIMEOUT(processWithMarkerRunning(marker), 30000);
+
+    console.stopCmd();
+    QTRY_VERIFY_WITH_TIMEOUT(not processWithMarkerRunning(marker), 15000);
 
     console.setUseArbSh(false);
     console.stopCmd();
