@@ -1,5 +1,6 @@
 #include "QalamConsole.h"
 #include "Constants.h"
+#include "tooling/ToolchainDiscovery.h"
 
 #include <QDir>
 #include <QFile>
@@ -13,6 +14,7 @@
 #include <QTextCursor>
 #include <QToolButton>
 #include <QtTest>
+#include <utility>
 
 namespace {
 QPlainTextEdit *consoleOutput(QalamConsole &console)
@@ -49,6 +51,7 @@ private slots:
     void restartsTheShellInTheOpenFolder();
     void runsATakweenProjectThroughArbSh();
     void stoppingArbShLeavesNoChildProcess();
+    void matchesStandaloneArbShOutputAndExitCode();
 };
 
 void TestQalamConsole::preservesArabicAcrossSplitAnsiSequences()
@@ -331,6 +334,66 @@ void TestQalamConsole::stoppingArbShLeavesNoChildProcess()
 
     console.stopCmd();
     QTRY_VERIFY_WITH_TIMEOUT(not processWithMarkerRunning(marker), 15000);
+
+    console.setUseArbSh(false);
+    console.stopCmd();
+    Constants::settings().remove(Constants::SettingsKeyConsoleShell);
+}
+
+void TestQalamConsole::matchesStandaloneArbShOutputAndExitCode()
+{
+    if (qEnvironmentVariable("QALAM_ECO_INTEGRATION") != QStringLiteral("1")) {
+        QSKIP("Set QALAM_ECO_INTEGRATION=1 with a real arbsh and the Eco toolchain.");
+    }
+
+    QTemporaryDir root(QDir::tempPath() + QStringLiteral("/تطابق أربش XXXXXX"));
+    QVERIFY(root.isValid());
+    const QString project = root.filePath(QStringLiteral("مشروع"));
+    QVERIFY(QDir().mkpath(project + QStringLiteral("/المصدر")));
+    for (const auto &[path, text] : {
+             std::pair{project + QStringLiteral("/مشروع.تكوين"),
+                       QStringLiteral("الاسم: مشروع_تطابق\nالإصدار: 1.0.0\nالنوع: تنفيذي\n"
+                                      "المصدر: المصدر/\nالمخرج: بناء/\nملفات: الرئيسية.baa\n")},
+             std::pair{project + QStringLiteral("/المصدر/الرئيسية.baa"),
+                       QStringLiteral("صحيح الرئيسية() {\n    اطبع \"سطر أول\".\n"
+                                      "    اطبع \"سطر ثان\".\n    إرجع ٣.\n}\n")}}) {
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(text.toUtf8());
+    }
+    const QString command = QStringLiteral("تشغيل; رمز-الخروج");
+
+    // The same ArbSh session, standalone: its whole stdout is what the panel must show.
+    QProcess standalone;
+    standalone.setProcessEnvironment(ToolchainDiscovery::processEnvironment(
+        QCoreApplication::applicationDirPath()));
+    standalone.start(QalamConsole::findArbSh(),
+                     {QStringLiteral("--working-dir"), project, QStringLiteral("--command"), command});
+    QVERIFY(standalone.waitForFinished(120000));
+    QCOMPARE(standalone.exitCode(), 0);
+    QString expected = QString::fromUtf8(standalone.readAllStandardOutput());
+    expected.remove(QLatin1Char('\r'));
+    QVERIFY2(expected.contains(QStringLiteral("سطر أول\nسطر ثان\n")), qPrintable(expected));
+    QVERIFY2(expected.endsWith(QStringLiteral("\n3\n")), qPrintable(expected));
+
+    // Rebuild from clean so the panel run prints the same build messages.
+    QVERIFY(QDir(project + QStringLiteral("/بناء")).removeRecursively());
+
+    QalamConsole console;
+    console.setWorkingDirectory(project);
+    console.setUseArbSh(true);
+    QVERIFY(console.usesArbSh());
+    auto *input = console.findChild<QLineEdit *>(QStringLiteral("consoleInput"));
+    input->setText(command);
+    QTest::keyClick(input, Qt::Key_Return);
+    const auto panelText = [&console]() {
+        flushConsole(console);
+        return consoleOutput(console)->toPlainText().remove(QLatin1Char('\r'));
+    };
+    QTRY_VERIFY2_WITH_TIMEOUT(panelText().contains(expected),
+                              qPrintable(QStringLiteral("standalone:\n%1\npanel:\n%2")
+                                             .arg(expected, panelText())),
+                              120000);
 
     console.setUseArbSh(false);
     console.stopCmd();
