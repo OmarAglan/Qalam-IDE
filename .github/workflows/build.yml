@@ -217,3 +217,82 @@ jobs:
           build/eco/tests/test_qalam_console runsATakweenProjectThroughArbSh \
             stoppingArbShLeavesNoChildProcess matchesStandaloneArbShOutputAndExitCode \
             restartsTheShellInTheOpenFolder
+
+  # The same gate on Windows. Qt's own MinGW 13.1 builds Qalam, Baa, Nazm and
+  # Takween, as scripts/bootstrap-windows.ps1 does for the shipped package.
+  arbsh-hosted-windows:
+    name: Windows / ArbSh hosted تشغيل
+    runs-on: windows-latest
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: RuqoomTech/ArbSh
+          ref: 4f43a469d33802fa753e0439a9d723a2a6dd828e
+          path: ecosystem/ArbSh
+      - uses: actions/checkout@v4
+        with:
+          repository: OmarAglan/Baa
+          ref: e418bc1d153a8bb431371942ce18f2f029b9ec7f
+          path: ecosystem/Baa
+      - uses: actions/checkout@v4
+        with:
+          repository: OmarAglan/Nazm
+          ref: f58faf061278a610720881bde015f6e70bcbd0c7
+          path: ecosystem/Nazm
+      - uses: actions/checkout@v4
+        with:
+          repository: OmarAglan/Takween
+          ref: 6ee36fe20330918c82fa3291110dbd1b7b244e61
+          path: ecosystem/Takween
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: ecosystem/ArbSh/global.json
+      - name: Install Qt 6.10.2 and its MinGW 13.1
+        run: |
+          python -m pip install aqtinstall
+          python -m aqt install-qt -O "$env:RUNNER_TEMP\Qt" windows desktop 6.10.2 win64_mingw
+          python -m aqt install-tool -O "$env:RUNNER_TEMP\Qt" windows desktop tools_mingw1310 qt.tools.win64_mingw1310
+          "QALAM_QT_DIR=$env:RUNNER_TEMP\Qt\6.10.2\mingw_64" >> $env:GITHUB_ENV
+          # Ahead of any other gcc on the runner; Qt's DLLs for the test.
+          "$env:RUNNER_TEMP\Qt\Tools\mingw1310_64\bin" >> $env:GITHUB_PATH
+          "$env:RUNNER_TEMP\Qt\6.10.2\mingw_64\bin" >> $env:GITHUB_PATH
+      - name: Build Baa, Nazm, Takween, and ArbSh
+        run: |
+          gcc --version
+          cmake -S ecosystem/Baa -B ecosystem/Baa/build-eco -G 'MinGW Makefiles' -DCMAKE_BUILD_TYPE=Release
+          cmake --build ecosystem/Baa/build-eco --parallel 2
+          cmake -S ecosystem/Nazm -B ecosystem/Nazm/build-eco -G 'MinGW Makefiles' -DCMAKE_BUILD_TYPE=Release
+          cmake --build ecosystem/Nazm/build-eco --parallel 2
+          # Baa assembles through Nazm's «نظم» launcher found on PATH.
+          $env:PATH = "$env:GITHUB_WORKSPACE\ecosystem\Baa\build-eco;$env:GITHUB_WORKSPACE\ecosystem\Nazm\build-eco;$env:PATH"
+          ./ecosystem/Takween/scripts/build_takween.ps1 `
+            -BaaPath "$env:GITHUB_WORKSPACE\ecosystem\Baa\build-eco\baa.exe" `
+            -BaaStdlibPath "$env:GITHUB_WORKSPACE\ecosystem\Baa\stdlib"
+          dotnet build ecosystem/ArbSh/src_csharp/ArbSh.Console --configuration Release
+      - name: Build Qalam's console test
+        run: |
+          cmake -S . -B build/eco -G 'MinGW Makefiles' -DCMAKE_BUILD_TYPE=Release -DQALAM_BUILD_TESTS=ON `
+            "-DCMAKE_PREFIX_PATH=$env:QALAM_QT_DIR"
+          cmake --build build/eco --parallel 2 --target test_qalam_console
+      - name: Run تشغيل through ArbSh in Qalam's console
+        run: |
+          $eco = "$env:GITHUB_WORKSPACE\ecosystem"
+          $env:PATH = "$eco\Takween\dist\bin;$eco\Baa\build-eco;$eco\Nazm\build-eco;$env:PATH"
+          $env:BAA_STDLIB = "$eco\Baa\stdlib"
+          $env:QALAM_ARBSH_PATH = "$eco\ArbSh\src_csharp\ArbSh.Console\bin\Release\net10.0\arbsh.exe"
+          $env:QALAM_ECO_INTEGRATION = '1'
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          & build/eco/tests/test_qalam_console.exe runsATakweenProjectThroughArbSh `
+            stoppingArbShLeavesNoChildProcess matchesStandaloneArbShOutputAndExitCode `
+            restartsTheShellInTheOpenFolder -o qalam-console.txt,txt
+          $code = $LASTEXITCODE
+          Get-Content qalam-console.txt
+          exit $code
