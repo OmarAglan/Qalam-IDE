@@ -6,6 +6,11 @@ on:
   pull_request:
   workflow_dispatch:
 
+# A newer push to the same branch or PR makes the older run moot.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   windows:
     name: Windows standalone installer
@@ -23,6 +28,22 @@ jobs:
       - name: Install Inno Setup
         shell: pwsh
         run: choco install innosetup --no-progress -y
+      - id: qt-cache
+        uses: actions/cache@v4
+        with:
+          path: C:\Qt
+          key: qt-6.10.2-win64_mingw-tools_mingw1310-v1
+      - uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: ${{ github.job }}
+          max-size: 500M
+      # An absolute path: build-windows.ps1 rebuilds PATH from the machine's.
+      - name: Compile through ccache
+        shell: pwsh
+        run: |
+          $ccache = (Get-Command ccache).Source
+          "CMAKE_C_COMPILER_LAUNCHER=$ccache" >> $env:GITHUB_ENV
+          "CMAKE_CXX_COMPILER_LAUNCHER=$ccache" >> $env:GITHUB_ENV
       - name: Bootstrap, build, test, and package standalone Qalam
         shell: pwsh
         run: .\scripts\bootstrap-windows.ps1 -SkipWinget -BuildTests -SkipCompiler -BaaLspSourceDir ecosystem/Baa-LSP
@@ -79,11 +100,29 @@ jobs:
           python-version: '3.12'
       # Same Qt as Windows and scripts/bootstrap-linux.sh; the distro Qt 6.4
       # lacks APIs Qalam uses (QAccessibilityHints, setMaximumSequenceLength).
+      - id: qt-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/Qt
+          key: qt-6.10.2-linux_gcc_64-v1
       - name: Install Qt 6.10.2
         run: |
-          python -m pip install aqtinstall
-          python -m aqt install-qt -O "$RUNNER_TEMP/Qt" linux desktop 6.10.2 linux_gcc_64
+          if [ "${{ steps.qt-cache.outputs.cache-hit }}" != true ]; then
+            python -m pip install aqtinstall
+            python -m aqt install-qt -O "$RUNNER_TEMP/Qt" linux desktop 6.10.2 linux_gcc_64
+          fi
           echo "QALAM_QT_DIR=$RUNNER_TEMP/Qt/6.10.2/gcc_64" >> "$GITHUB_ENV"
+      - uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: ${{ github.job }}
+          max-size: 500M
+      # An absolute path: build-windows.ps1 rebuilds PATH from the machine's.
+      - name: Compile through ccache
+        shell: pwsh
+        run: |
+          $ccache = (Get-Command ccache).Source
+          "CMAKE_C_COMPILER_LAUNCHER=$ccache" >> $env:GITHUB_ENV
+          "CMAKE_CXX_COMPILER_LAUNCHER=$ccache" >> $env:GITHUB_ENV
       - name: Build
         run: |
           cmake -S . -B build/linux-release -DCMAKE_BUILD_TYPE=Release -DQALAM_BUILD_TESTS=ON \
@@ -184,18 +223,36 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           global-json-file: ecosystem/ArbSh/global.json
+      - id: qt-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/Qt
+          key: qt-6.10.2-linux_gcc_64-v1
       - name: Install Qt 6.10.2
         run: |
-          python -m pip install aqtinstall
-          python -m aqt install-qt -O "$RUNNER_TEMP/Qt" linux desktop 6.10.2 linux_gcc_64
+          if [ "${{ steps.qt-cache.outputs.cache-hit }}" != true ]; then
+            python -m pip install aqtinstall
+            python -m aqt install-qt -O "$RUNNER_TEMP/Qt" linux desktop 6.10.2 linux_gcc_64
+          fi
           echo "QALAM_QT_DIR=$RUNNER_TEMP/Qt/6.10.2/gcc_64" >> "$GITHUB_ENV"
+      - uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: ${{ github.job }}
+          max-size: 500M
+      # An absolute path: build-windows.ps1 rebuilds PATH from the machine's.
+      - name: Compile through ccache
+        shell: pwsh
+        run: |
+          $ccache = (Get-Command ccache).Source
+          "CMAKE_C_COMPILER_LAUNCHER=$ccache" >> $env:GITHUB_ENV
+          "CMAKE_CXX_COMPILER_LAUNCHER=$ccache" >> $env:GITHUB_ENV
       - name: Build Baa, Nazm, Takween, and ArbSh
         shell: pwsh
         run: |
           cmake -S ecosystem/Baa -B ecosystem/Baa/build-eco -DCMAKE_BUILD_TYPE=Release
-          cmake --build ecosystem/Baa/build-eco --parallel 2
+          cmake --build ecosystem/Baa/build-eco --parallel 4
           cmake -S ecosystem/Nazm -B ecosystem/Nazm/build-eco -DCMAKE_BUILD_TYPE=Release
-          cmake --build ecosystem/Nazm/build-eco --parallel 2
+          cmake --build ecosystem/Nazm/build-eco --parallel 4
           # Baa assembles through Nazm's «نظم» launcher found on PATH.
           $env:PATH = "$env:GITHUB_WORKSPACE/ecosystem/Baa/build-eco:$env:GITHUB_WORKSPACE/ecosystem/Nazm/build-eco:$env:PATH"
           ./ecosystem/Takween/scripts/build_takween.ps1 `
@@ -218,8 +275,9 @@ jobs:
             stoppingArbShLeavesNoChildProcess matchesStandaloneArbShOutputAndExitCode \
             restartsTheShellInTheOpenFolder
 
-  # The same gate on Windows. Qt's own MinGW 13.1 builds Qalam, Baa, Nazm and
-  # Takween, as scripts/bootstrap-windows.ps1 does for the shipped package.
+  # The same gate on Windows. Qt's MinGW 13.1 (MSVCRT) builds Qalam; Baa, Nazm
+  # and Takween use MSYS2 UCRT64 as in ArbSh's CI, since Baa-linked programs
+  # fail against MinGW 13.1 (undefined _pei386_runtime_relocator).
   arbsh-hosted-windows:
     name: Windows / ArbSh hosted تشغيل
     runs-on: windows-latest
@@ -255,22 +313,41 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           global-json-file: ecosystem/ArbSh/global.json
+      - id: qt-cache
+        uses: actions/cache@v4
+        with:
+          path: C:\Qt
+          key: qt-6.10.2-win64_mingw-tools_mingw1310-v1
+      # The same C:\Qt layout scripts/bootstrap-windows.ps1 installs, so both
+      # Windows jobs share one cache entry.
       - name: Install Qt 6.10.2 and its MinGW 13.1
         run: |
-          python -m pip install aqtinstall
-          python -m aqt install-qt -O "$env:RUNNER_TEMP\Qt" windows desktop 6.10.2 win64_mingw
-          python -m aqt install-tool -O "$env:RUNNER_TEMP\Qt" windows desktop tools_mingw1310 qt.tools.win64_mingw1310
-          "QALAM_QT_DIR=$env:RUNNER_TEMP\Qt\6.10.2\mingw_64" >> $env:GITHUB_ENV
-          # Ahead of any other gcc on the runner; Qt's DLLs for the test.
-          "$env:RUNNER_TEMP\Qt\Tools\mingw1310_64\bin" >> $env:GITHUB_PATH
-          "$env:RUNNER_TEMP\Qt\6.10.2\mingw_64\bin" >> $env:GITHUB_PATH
+          if ('${{ steps.qt-cache.outputs.cache-hit }}' -ne 'true') {
+            python -m pip install aqtinstall
+            python -m aqt install-qt -O C:\Qt windows desktop 6.10.2 win64_mingw
+            python -m aqt install-tool -O C:\Qt windows desktop tools_mingw1310 qt.tools.win64_mingw1310
+          }
+          "QALAM_QT_DIR=C:\Qt\6.10.2\mingw_64" >> $env:GITHUB_ENV
+          "QALAM_MINGW_BIN=C:\Qt\Tools\mingw1310_64\bin" >> $env:GITHUB_ENV
+      - uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: ${{ github.job }}
+          max-size: 500M
+      # An absolute path: build-windows.ps1 rebuilds PATH from the machine's.
+      - name: Compile through ccache
+        shell: pwsh
+        run: |
+          $ccache = (Get-Command ccache).Source
+          "CMAKE_C_COMPILER_LAUNCHER=$ccache" >> $env:GITHUB_ENV
+          "CMAKE_CXX_COMPILER_LAUNCHER=$ccache" >> $env:GITHUB_ENV
       - name: Build Baa, Nazm, Takween, and ArbSh
         run: |
+          $env:PATH = "C:\msys64\ucrt64\bin;$env:PATH"
           gcc --version
           cmake -S ecosystem/Baa -B ecosystem/Baa/build-eco -G 'MinGW Makefiles' -DCMAKE_BUILD_TYPE=Release
-          cmake --build ecosystem/Baa/build-eco --parallel 2
+          cmake --build ecosystem/Baa/build-eco --parallel 4
           cmake -S ecosystem/Nazm -B ecosystem/Nazm/build-eco -G 'MinGW Makefiles' -DCMAKE_BUILD_TYPE=Release
-          cmake --build ecosystem/Nazm/build-eco --parallel 2
+          cmake --build ecosystem/Nazm/build-eco --parallel 4
           # Baa assembles through Nazm's «نظم» launcher found on PATH.
           $env:PATH = "$env:GITHUB_WORKSPACE\ecosystem\Baa\build-eco;$env:GITHUB_WORKSPACE\ecosystem\Nazm\build-eco;$env:PATH"
           ./ecosystem/Takween/scripts/build_takween.ps1 `
@@ -279,13 +356,19 @@ jobs:
           dotnet build ecosystem/ArbSh/src_csharp/ArbSh.Console --configuration Release
       - name: Build Qalam's console test
         run: |
+          $env:PATH = "$env:QALAM_MINGW_BIN;$env:QALAM_QT_DIR\bin;$env:PATH"
           cmake -S . -B build/eco -G 'MinGW Makefiles' -DCMAKE_BUILD_TYPE=Release -DQALAM_BUILD_TESTS=ON `
             "-DCMAKE_PREFIX_PATH=$env:QALAM_QT_DIR"
-          cmake --build build/eco --parallel 2 --target test_qalam_console
+          cmake --build build/eco --parallel 4 --target test_qalam_console
+          # The test loads Qt's C++ runtime from its own folder, so UCRT64's
+          # same-named DLLs can sit on PATH for Baa and gcc.
+          foreach ($dll in 'libstdc++-6.dll', 'libgcc_s_seh-1.dll', 'libwinpthread-1.dll') {
+            Copy-Item (Join-Path $env:QALAM_MINGW_BIN $dll) build/eco/tests/
+          }
       - name: Run تشغيل through ArbSh in Qalam's console
         run: |
           $eco = "$env:GITHUB_WORKSPACE\ecosystem"
-          $env:PATH = "$eco\Takween\dist\bin;$eco\Baa\build-eco;$eco\Nazm\build-eco;$env:PATH"
+          $env:PATH = "$eco\Takween\dist\bin;$eco\Baa\build-eco;$eco\Nazm\build-eco;C:\msys64\ucrt64\bin;$env:QALAM_QT_DIR\bin;$env:PATH"
           $env:BAA_STDLIB = "$eco\Baa\stdlib"
           $env:QALAM_ARBSH_PATH = "$eco\ArbSh\src_csharp\ArbSh.Console\bin\Release\net10.0\arbsh.exe"
           $env:QALAM_ECO_INTEGRATION = '1'
