@@ -103,7 +103,7 @@ export PATH="$tools_dir:$PATH"
 
 install -Dm644 "$root/packaging/linux/qalam-mime.xml" \
   "$appdir/usr/share/mime/packages/qalam.xml"
-# QWindowKit is Windows-only (see CMakeLists.txt), so only Qt's notice applies.
+# QWindowKit is Windows-only (see CMakeLists.txt); Qt and libvterm apply here.
 licenses="$appdir/usr/share/licenses/qalam"
 mkdir -p "$licenses"
 printf '%s\n' \
@@ -111,6 +111,7 @@ printf '%s\n' \
   'Its libraries are dynamically linked from usr/lib and usr/plugins and' \
   'may be replaced; source is available from https://download.qt.io/.' \
   > "$licenses/Qt-NOTICE.txt"
+install -m644 "$root/third_party/libvterm/LICENSE" "$licenses/libvterm-LICENSE.txt"
 
 mkdir -p "$output_dir"
 output_dir="$(cd "$output_dir" && pwd)"

@@ -128,6 +128,7 @@ $QtRoot = Resolve-QtRoot -ProvidedRoot $QtRoot
 $MingwBin = Resolve-MingwBin -ResolvedQtRoot $QtRoot
 $MakeProgram = Join-Path $MingwBin 'mingw32-make.exe'
 $Gxx = Join-Path $MingwBin 'g++.exe'
+$Gcc = Join-Path $MingwBin 'gcc.exe'
 $cmakeCommand = Get-Command cmake.exe -ErrorAction SilentlyContinue
 if (!$cmakeCommand) {
     throw 'cmake.exe was not found. Install CMake or add it to the machine or user Path.'
@@ -151,6 +152,7 @@ Invoke-Native -FilePath $CMakeProgram -Arguments @(
     '-B', $BuildDir,
     '-G', 'MinGW Makefiles',
     "-DCMAKE_PREFIX_PATH=$QtRoot",
+    "-DCMAKE_C_COMPILER=$Gcc",
     "-DCMAKE_CXX_COMPILER=$Gxx",
     "-DCMAKE_MAKE_PROGRAM=$MakeProgram",
     "-DCMAKE_BUILD_TYPE=$Configuration",

@@ -348,6 +348,7 @@ if (!(Test-Path -LiteralPath $windowKitLicense -PathType Leaf)) {
 Copy-Item -LiteralPath $windowKitLicense -Destination (Join-Path $licenseDirectory 'QWindowKit-LICENSE.txt')
 [IO.File]::WriteAllText((Join-Path $licenseDirectory 'QWindowKit-NOTICE.txt'),
     "QWindowKit 1.5.0, commit 35e88f3655720ed0537c7dd1dde243bf4a70c94c`nhttps://github.com/stdware/qwindowkit`nStatically linked into Qalam; upstream source is unmodified.`n")
+Copy-Item -LiteralPath 'third_party/libvterm/LICENSE' -Destination (Join-Path $licenseDirectory 'libvterm-LICENSE.txt')
 
 $runtimeTestArguments = @{
     Executable = (Join-Path $PackageDir 'Qalam.exe')

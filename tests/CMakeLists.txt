@@ -136,6 +136,7 @@ add_qalam_test(test_pseudo_terminal TestPseudoTerminal.cpp)
 add_dependencies(test_pseudo_terminal qalam_pty_probe)
 target_compile_definitions(test_pseudo_terminal PRIVATE
     QALAM_PTY_PROBE_PATH="$<TARGET_FILE:qalam_pty_probe>")
+add_qalam_test(test_terminal_view TestTerminalView.cpp)
 
 add_qalam_test(test_baa_language_client TestBaaLanguageClient.cpp)
 add_dependencies(test_baa_language_client qalam_fake_baa_lsp)

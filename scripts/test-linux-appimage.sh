@@ -64,6 +64,7 @@ for required in \
   usr/plugins/platforms/libqxcb.so \
   usr/share/mime/packages/qalam.xml \
   usr/share/licenses/qalam/Qt-NOTICE.txt \
+  usr/share/licenses/qalam/libvterm-LICENSE.txt \
   qalam.desktop qalam.png; do
   [[ -e "$bundle/$required" ]] || fail "AppImage is missing $required"
 done

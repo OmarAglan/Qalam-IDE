@@ -1,0 +1,225 @@
+#include "TerminalView.h"
+
+#include <QCoreApplication>
+#include <QImage>
+#include <QKeyEvent>
+#include <QSignalSpy>
+#include <QTest>
+
+class TestTerminalView : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void writesTextAndMovesTheCursor();
+    void followsCursorAddressingAndErasing();
+    void keepsColours();
+    void keepsArabicInGridOrder();
+    void wideCharactersTakeTwoCells();
+    void alternateScreenRestoresTheShell();
+    void scrollbackKeepsLinesThatScrollOff();
+    void reportsGridSizeChanges();
+    void encodesKeysAsATerminalDoes();
+    void answersTerminalQueries();
+    void bracketsPastesWhenAsked();
+    void drawsCellsWhereTheGridSaysTheyAre();
+
+private:
+    static QByteArray sent(QSignalSpy &spy);
+};
+
+QByteArray TestTerminalView::sent(QSignalSpy &spy)
+{
+    QByteArray bytes;
+    for (const QList<QVariant> &arguments : std::as_const(spy)) bytes += arguments.first().toByteArray();
+    spy.clear();
+    return bytes;
+}
+
+void TestTerminalView::writesTextAndMovesTheCursor()
+{
+    TerminalView view;
+    view.feed("hello\r\nworld");
+    QCOMPARE(view.lineText(0), QStringLiteral("hello"));
+    QCOMPARE(view.lineText(1), QStringLiteral("world"));
+    QCOMPARE(view.cursorPosition(), QPoint(5, 1));
+    QVERIFY(view.cursorVisible());
+}
+
+void TestTerminalView::followsCursorAddressingAndErasing()
+{
+    TerminalView view;
+    view.feed("abcdef\x1b[1;3HX");
+    QCOMPARE(view.lineText(0), QStringLiteral("abXdef"));
+    view.feed("\x1b[3;5HZ");
+    QCOMPARE(view.lineText(2), QStringLiteral("    Z"));
+    view.feed("\x1b[1;1H\x1b[2K");
+    QCOMPARE(view.lineText(0), QString());
+    view.feed("\x1b[?25l");
+    QVERIFY(not view.cursorVisible());
+}
+
+void TestTerminalView::keepsColours()
+{
+    TerminalView view;
+    view.feed("\x1b[31mR\x1b[0mN\x1b[48;2;10;20;30mB\x1b[0m\x1b[7mV");
+    const QColor red = view.foregroundAt(0, 0);
+    QVERIFY(red.isValid());
+    QVERIFY(red.red() > 150 and red.green() < 100 and red.blue() < 100);
+    QVERIFY(not view.foregroundAt(0, 1).isValid());
+    QCOMPARE(view.backgroundAt(0, 2), QColor(10, 20, 30));
+    // Reverse video keeps default colours; drawing swaps them.
+    QVERIFY(not view.backgroundAt(0, 3).isValid());
+}
+
+void TestTerminalView::keepsArabicInGridOrder()
+{
+    TerminalView view;
+    // What ArbSh writes for "سلام" on a terminal: shaped forms, already in display order.
+    const QString display = QStringLiteral("ﻡﻼﺳ");
+    view.feed(display.toUtf8());
+    QCOMPARE(view.lineText(0), display);
+    QCOMPARE(view.cursorPosition(), QPoint(3, 0));
+
+    // A mark stays in its letter's cell.
+    view.feed(QStringLiteral("\r\nبَب").toUtf8());
+    QCOMPARE(view.lineText(1), QStringLiteral("بَب"));
+    QCOMPARE(view.cursorPosition(), QPoint(2, 1));
+}
+
+void TestTerminalView::wideCharactersTakeTwoCells()
+{
+    TerminalView view;
+    view.feed(QStringLiteral("中a").toUtf8());
+    QCOMPARE(view.lineText(0), QStringLiteral("中a"));
+    QCOMPARE(view.cursorPosition(), QPoint(3, 0));
+}
+
+void TestTerminalView::alternateScreenRestoresTheShell()
+{
+    TerminalView view;
+    view.feed("shell$ ");
+    view.feed("\x1b[?1049h\x1b[H\x1b[2Jfull screen");
+    QVERIFY(view.alternateScreen());
+    QCOMPARE(view.lineText(0), QStringLiteral("full screen"));
+    view.feed("\x1b[?1049l");
+    QVERIFY(not view.alternateScreen());
+    QCOMPARE(view.lineText(0), QStringLiteral("shell$"));
+    QCOMPARE(view.cursorPosition(), QPoint(7, 0));
+}
+
+void TestTerminalView::scrollbackKeepsLinesThatScrollOff()
+{
+    TerminalView view;
+    view.setGridSize(20, 3);
+    view.feed("l1\r\nl2\r\nl3\r\nl4\r\nl5");
+    QCOMPARE(view.scrollbackLines(), 2);
+    QCOMPARE(view.lineText(-1), QStringLiteral("l2"));
+    QCOMPARE(view.lineText(-2), QStringLiteral("l1"));
+    QCOMPARE(view.lineText(0), QStringLiteral("l3"));
+    QCOMPARE(view.lineText(2), QStringLiteral("l5"));
+
+    // Growing the screen brings scrolled-off lines back.
+    view.setGridSize(20, 5);
+    QCOMPARE(view.scrollbackLines(), 0);
+    QCOMPARE(view.lineText(0), QStringLiteral("l1"));
+    QCOMPARE(view.lineText(4), QStringLiteral("l5"));
+}
+
+void TestTerminalView::reportsGridSizeChanges()
+{
+    TerminalView view;
+    QSignalSpy changed(&view, &TerminalView::gridSizeChanged);
+    view.setGridSize(40, 10);
+    QCOMPARE(changed.count(), 1);
+    QCOMPARE(changed.first().at(0).toInt(), 40);
+    QCOMPARE(changed.first().at(1).toInt(), 10);
+    view.setGridSize(40, 10);
+    QCOMPARE(changed.count(), 1);
+
+    // The widget's size decides the grid once it is shown.
+    const QSize cell = view.cellSize();
+    view.resize(cell.width() * 50 + cell.width() / 2, cell.height() * 12 + 1);
+    view.show();
+    QTRY_COMPARE(view.columns(), 50);
+    QCOMPARE(view.rows(), 12);
+    QCOMPARE(changed.last().at(0).toInt(), 50);
+    QCOMPARE(changed.last().at(1).toInt(), 12);
+}
+
+void TestTerminalView::encodesKeysAsATerminalDoes()
+{
+    TerminalView view;
+    QSignalSpy input(&view, &TerminalView::inputReady);
+
+    QTest::keyClick(&view, Qt::Key_Return);
+    QCOMPARE(sent(input), QByteArray("\r"));
+    QTest::keyClick(&view, Qt::Key_Tab);
+    QCOMPARE(sent(input), QByteArray("\t"));
+    QTest::keyClick(&view, Qt::Key_Backtab, Qt::ShiftModifier);
+    QCOMPARE(sent(input), QByteArray("\x1b[Z"));
+    QTest::keyClick(&view, Qt::Key_Backspace);
+    QCOMPARE(sent(input), QByteArray("\x7f"));
+    QTest::keyClick(&view, Qt::Key_Up);
+    QCOMPARE(sent(input), QByteArray("\x1b[A"));
+    QTest::keyClick(&view, Qt::Key_C, Qt::ControlModifier);
+    QCOMPARE(sent(input), QByteArray("\x03"));
+    QTest::keyClick(&view, Qt::Key_B, Qt::AltModifier);
+    QCOMPARE(sent(input), QByteArray("\x1b" "b"));
+    // What an Arabic keyboard layout delivers (keyClicks only types ASCII).
+    QKeyEvent arabic(QEvent::KeyPress, Qt::Key_unknown, Qt::NoModifier, QStringLiteral("سلام"));
+    QCoreApplication::sendEvent(&view, &arabic);
+    QCOMPARE(sent(input), QStringLiteral("سلام").toUtf8());
+
+    // Programs that switch the cursor keys to application mode get that form.
+    view.feed("\x1b[?1h");
+    QTest::keyClick(&view, Qt::Key_Up);
+    QCOMPARE(sent(input), QByteArray("\x1bOA"));
+}
+
+void TestTerminalView::answersTerminalQueries()
+{
+    TerminalView view;
+    QSignalSpy input(&view, &TerminalView::inputReady);
+    view.feed("ab\x1b[6n");
+    QCOMPARE(sent(input), QByteArray("\x1b[1;3R"));
+}
+
+void TestTerminalView::bracketsPastesWhenAsked()
+{
+    TerminalView view;
+    QSignalSpy input(&view, &TerminalView::inputReady);
+    view.paste(QStringLiteral("a\r\nب"));
+    QCOMPARE(sent(input), QStringLiteral("a\rب").toUtf8());
+    view.feed("\x1b[?2004h");
+    view.paste(QStringLiteral("x\ny"));
+    QCOMPARE(sent(input), QByteArray("\x1b[200~x\ry\x1b[201~"));
+}
+
+void TestTerminalView::drawsCellsWhereTheGridSaysTheyAre()
+{
+    TerminalView view;
+    const QSize cell = view.cellSize();
+    view.resize(cell.width() * 20, cell.height() * 4);
+    view.feed("\x1b[2;3H\x1b[48;2;200;0;0m  \x1b[0m");
+    view.feed(QStringLiteral("\r\nﻡﻼﺳ ok").toUtf8());
+    const QImage image = view.grab().toImage();
+
+    const QPoint inside(cell.width() * 3 + cell.width() / 2, cell.height() + cell.height() / 2);
+    QCOMPARE(image.pixelColor(inside), QColor(200, 0, 0));
+    const QPoint outside(cell.width() * 6 + cell.width() / 2, cell.height() + cell.height() / 2);
+    QCOMPARE(image.pixelColor(outside), view.palette().color(QPalette::Base));
+
+    // The Arabic row was drawn: something other than the background in its cells.
+    bool inked = false;
+    for (int x = 0; x < cell.width() * 3 and not inked; ++x) {
+        for (int y = cell.height() * 2; y < cell.height() * 3 and not inked; ++y) {
+            inked = image.pixelColor(x, y) != view.palette().color(QPalette::Base);
+        }
+    }
+    QVERIFY(inked);
+}
+
+QTEST_MAIN(TestTerminalView)
+
+#include "TestTerminalView.moc"

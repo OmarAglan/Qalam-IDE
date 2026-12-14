@@ -73,6 +73,8 @@ add_library(qalam_core STATIC
     console/ProcessWorker.cpp
     console/PseudoTerminal.cpp
     console/PseudoTerminal.h
+    console/TerminalView.cpp
+    console/TerminalView.h
     # Menu
     menubar/QalamMenuBar.cpp
     # Settings
@@ -130,7 +132,7 @@ target_include_directories(qalam_core PUBLIC
     managers
 )
 
-target_link_libraries(qalam_core PUBLIC Qt6::Widgets Qt6::Gui Qt6::Core Qt6::Svg)
+target_link_libraries(qalam_core PUBLIC Qt6::Widgets Qt6::Gui Qt6::Core Qt6::Svg qalam_vterm)
 
 if(WIN32)
     target_link_libraries(qalam_core PUBLIC QWindowKit::Widgets)
