@@ -172,7 +172,8 @@ TerminalView::TerminalView(QWidget *parent)
     font.setPixelSize(Constants::Fonts::ConsoleSize);
     setFont(font);
     const QFontMetricsF metrics(font);
-    m_cell = QSizeF(metrics.horizontalAdvance(QLatin1Char('M')), qCeil(metrics.height()));
+    // Whole pixels, so cells line up crisply and cellSize() is exact.
+    m_cell = QSizeF(qCeil(metrics.horizontalAdvance(QLatin1Char('M'))), qCeil(metrics.height()));
 
     m_vterm = vterm_new(m_rows, m_columns);
     vterm_set_utf8(m_vterm, 1);
