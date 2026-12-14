@@ -71,6 +71,8 @@ add_library(qalam_core STATIC
     console/EmbeddedProcess.h
     console/QalamConsole.cpp
     console/ProcessWorker.cpp
+    console/PseudoTerminal.cpp
+    console/PseudoTerminal.h
     # Menu
     menubar/QalamMenuBar.cpp
     # Settings
@@ -132,4 +134,9 @@ target_link_libraries(qalam_core PUBLIC Qt6::Widgets Qt6::Gui Qt6::Core Qt6::Svg
 
 if(WIN32)
     target_link_libraries(qalam_core PUBLIC QWindowKit::Widgets)
+endif()
+
+# forkpty for the console's pseudo-terminal.
+if(UNIX AND NOT APPLE)
+    target_link_libraries(qalam_core PUBLIC util)
 endif()

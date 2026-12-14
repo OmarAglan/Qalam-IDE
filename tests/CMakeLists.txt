@@ -124,6 +124,19 @@ target_include_directories(qalam_fake_baa_lsp PRIVATE ../source/language)
 target_link_libraries(qalam_fake_baa_lsp PRIVATE Qt6::Core)
 qalam_harden_windows_runtime(qalam_fake_baa_lsp)
 
+# Plain C++: what a program sees inside the console's pseudo-terminal.
+add_executable(qalam_pty_probe PtyProbe.cpp)
+set_target_properties(qalam_pty_probe PROPERTIES WIN32_EXECUTABLE OFF)
+if(WIN32)
+    target_link_libraries(qalam_pty_probe PRIVATE shell32)
+endif()
+qalam_harden_windows_runtime(qalam_pty_probe)
+
+add_qalam_test(test_pseudo_terminal TestPseudoTerminal.cpp)
+add_dependencies(test_pseudo_terminal qalam_pty_probe)
+target_compile_definitions(test_pseudo_terminal PRIVATE
+    QALAM_PTY_PROBE_PATH="$<TARGET_FILE:qalam_pty_probe>")
+
 add_qalam_test(test_baa_language_client TestBaaLanguageClient.cpp)
 add_dependencies(test_baa_language_client qalam_fake_baa_lsp)
 target_compile_definitions(test_baa_language_client PRIVATE
