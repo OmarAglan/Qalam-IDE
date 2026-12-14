@@ -1,5 +1,7 @@
 #include "QalamConsole.h"
 #include "EmbeddedProcess.h"
+#include "PseudoTerminal.h"
+#include "TerminalView.h"
 #include "Constants.h"
 #include "tooling/ToolchainDiscovery.h"
 #include "ui/QalamTheme.h"
@@ -21,6 +23,8 @@
 #include <QFileInfo>
 #include <QMenu>
 #include <QStandardPaths>
+#include <QDeadlineTimer>
+#include <QUuid>
 #include <utility>
 
 namespace {
@@ -93,6 +97,8 @@ QalamConsole::QalamConsole(QWidget *parent)
     m_shellButton(new QToolButton(this)),
     m_process(new QProcess(this)),
     m_flushTimer(new QTimer(this)),
+    m_terminal(new TerminalView(this)),
+    m_pty(new PseudoTerminal(this)),
     m_historyIndex(-1),
     m_autoscroll(true),
     m_expectedStop(false),
@@ -194,7 +200,10 @@ QalamConsole::QalamConsole(QWidget *parent)
 
     lay->addWidget(m_toolbar);
     lay->addWidget(m_output);
+    lay->addWidget(m_terminal, 1);
     lay->addWidget(m_inputFrame);
+    m_terminal->setObjectName(QStringLiteral("consoleTerminal"));
+    m_terminal->hide();
     setLayout(lay);
 
     setLayoutDirection(Qt::RightToLeft);
@@ -223,6 +232,11 @@ QalamConsole::QalamConsole(QWidget *parent)
             QStringLiteral("تعذر تشغيل %1: %2\n").arg(shellTitle(), m_process->errorString()));
     });
 
+    connect(m_terminal, &TerminalView::inputReady, m_pty, &PseudoTerminal::write);
+    connect(m_terminal, &TerminalView::gridSizeChanged, m_pty, &PseudoTerminal::resize);
+    connect(m_pty, &PseudoTerminal::outputReceived, m_terminal, &TerminalView::feed);
+    connect(m_pty, &PseudoTerminal::finished, this, &QalamConsole::ptyFinished);
+
     connect(m_input, &QLineEdit::returnPressed, this, &QalamConsole::onInputReturn);
     connect(m_clearButton, &QToolButton::clicked, this, &QalamConsole::clear);
     connect(m_restartButton, &QToolButton::clicked, this, &QalamConsole::restartShell);
@@ -247,7 +261,7 @@ QalamConsole::~QalamConsole()
 
 void QalamConsole::startCmd()
 {
-    if (m_process->state() != QProcess::NotRunning) return;
+    if (m_process->state() != QProcess::NotRunning or m_pty->isRunning()) return;
 
     m_expectedStop = false;
     m_arbshActive = false;
@@ -263,9 +277,32 @@ void QalamConsole::startCmd()
         }
         if (m_arbshActive) {
             setSessionState(shellTitle(), QStringLiteral("● جارٍ البدء"), QStringLiteral("busy"));
-            // ArbSh on pipes writes logical-order text and Qalam's input row is its prompt.
             QProcessEnvironment env = ToolchainDiscovery::processEnvironment(
                 QCoreApplication::applicationDirPath());
+            if (PseudoTerminal::isSupported()) {
+                // In a terminal ArbSh edits its own line (completion, history) and
+                // writes Arabic shaped and in display order, which m_terminal draws as is.
+                env.insert("TERM", "xterm-256color");
+                // ArbSh before 0.9.3 relaunches itself in Windows Terminal unless it sees WT_SESSION;
+                // this panel is the terminal it wants. shortcut: borrows WT's marker, drop it once
+                // the kit pins ArbSh 0.9.3, which trusts any host that sets TERM.
+                env.insert("WT_SESSION", QUuid::createUuid().toString(QUuid::WithoutBraces));
+                showTerminal(not m_taskShown);
+                if (m_pty->start(arbsh, {QStringLiteral("--interactive")}, m_workingDirectory,
+                                 env, m_terminal->columns(), m_terminal->rows())) {
+                    setSessionState(shellTitle(), QStringLiteral("● جاهزة"),
+                                    QStringLiteral("ready"));
+                    m_input->setPlaceholderText(QStringLiteral("اكتب أمرًا ثم اضغط إدخال"));
+                } else {
+                    setSessionState(shellTitle(), QStringLiteral("● تعذر البدء"),
+                                    QStringLiteral("error"));
+                    showTerminal(false);
+                    appendPlainTextThreadSafe(QStringLiteral("تعذر تشغيل %1: %2\n")
+                                                  .arg(shellTitle(), m_pty->errorString()));
+                }
+                return;
+            }
+            // Without a pseudo-terminal ArbSh writes logical-order text and the input row is its prompt.
             env.insert("TERM", "dumb");
             m_process->setProcessEnvironment(env);
             m_process->start(arbsh, {QStringLiteral("--interactive")});
@@ -273,6 +310,7 @@ void QalamConsole::startCmd()
         }
     }
 
+    showTerminal(false);
     setSessionState(shellTitle(),
                     QStringLiteral("● جارٍ البدء"),
                     QStringLiteral("busy"));
@@ -306,6 +344,27 @@ void QalamConsole::startCmd()
 
 void QalamConsole::stopCmd()
 {
+    if (m_pty->isRunning()) {
+        m_expectedStop = true;
+        m_pty->terminate();
+        // Same grace as below; finished() arrives through the event loop.
+#if defined(Q_OS_WIN)
+        const int grace = 500;
+#else
+        const int grace = 8000;
+#endif
+        QDeadlineTimer deadline(grace);
+        while (m_pty->isRunning() and not deadline.hasExpired()) {
+            QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents, 20);
+        }
+        if (m_pty->isRunning()) {
+            m_pty->kill();
+            QDeadlineTimer killDeadline(200);
+            while (m_pty->isRunning() and not killDeadline.hasExpired()) {
+                QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents, 20);
+            }
+        }
+    }
     if (m_process->state() != QProcess::NotRunning) {
         m_expectedStop = true;
         m_process->terminate();
@@ -325,6 +384,8 @@ void QalamConsole::stopCmd()
 
 void QalamConsole::clear()
 {
+    // shortcut: wipes only the view; ArbSh redraws its prompt at its next line, not at the top.
+    if (m_terminal->isVisible()) m_terminal->feed(QByteArrayLiteral("\x1b[2J\x1b[3J\x1b[H"));
     m_output->clear();
     m_ansiRemainder.clear();
     m_ansiFormat = QTextCharFormat{};
@@ -346,6 +407,8 @@ void QalamConsole::setConsoleRTL()
 
 void QalamConsole::beginTask(const QString &title)
 {
+    m_taskShown = true;
+    showTerminal(false);
     setSessionState(title.trimmed().isEmpty() ? QStringLiteral("تشغيل البرنامج")
                                                : title.trimmed(),
                     QStringLiteral("● قيد التشغيل"),
@@ -413,7 +476,7 @@ void QalamConsole::setWorkingDirectory(const QString &path)
     if (path == m_workingDirectory) return;
     m_workingDirectory = path;
     // A stopped shell means a build or run owns the panel; it restarts here when that ends.
-    if (m_process->state() != QProcess::NotRunning) restartShell();
+    if (m_process->state() != QProcess::NotRunning or m_pty->isRunning()) restartShell();
 }
 
 void QalamConsole::setUseArbSh(bool useArbSh)
@@ -426,8 +489,29 @@ void QalamConsole::setUseArbSh(bool useArbSh)
 void QalamConsole::restartShell()
 {
     stopCmd();
+    m_taskShown = false;
     startCmd();
-    m_input->setFocus(Qt::ShortcutFocusReason);
+    focusProxy()->setFocus(Qt::ShortcutFocusReason);
+}
+
+void QalamConsole::showTerminal(bool shown)
+{
+    m_terminal->setVisible(shown);
+    m_output->setVisible(not shown);
+    m_inputFrame->setVisible(not shown);
+    setFocusProxy(shown ? static_cast<QWidget *>(m_terminal) : m_input);
+}
+
+void QalamConsole::ptyFinished(int code)
+{
+    if (m_expectedStop) {
+        m_expectedStop = false;
+        return;
+    }
+    // The terminal keeps ArbSh's last screen; the state label says it ended.
+    setSessionState(shellTitle(),
+                    QStringLiteral("● انتهت (رمز الخروج %1)").arg(code),
+                    QStringLiteral("stopped"));
 }
 
 void QalamConsole::setSessionState(const QString &title,
@@ -445,6 +529,15 @@ void QalamConsole::setSessionState(const QString &title,
 void QalamConsole::onInputReturn()
 {
     QString cmd = m_input->text();
+    if (m_pty->isRunning()) {
+        // A task's log was on screen; the typed line goes to ArbSh and its terminal returns.
+        m_taskShown = false;
+        showTerminal(true);
+        m_terminal->setFocus(Qt::OtherFocusReason);
+        m_pty->write(cmd.toUtf8() + "\r");
+        m_input->clear();
+        return;
+    }
     if (cmd.isEmpty()) {
         if (m_process->state() != QProcess::NotRunning) {
 #if defined(Q_OS_WIN)

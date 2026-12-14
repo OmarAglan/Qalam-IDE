@@ -1,4 +1,5 @@
 #include "QalamConsole.h"
+#include "TerminalView.h"
 #include "Constants.h"
 #include "tooling/ToolchainDiscovery.h"
 
@@ -14,6 +15,7 @@
 #include <QTextCursor>
 #include <QToolButton>
 #include <QtTest>
+#include <algorithm>
 #include <utility>
 
 namespace {
@@ -25,6 +27,68 @@ QPlainTextEdit *consoleOutput(QalamConsole &console)
 void flushConsole(QalamConsole &console)
 {
     QVERIFY(QMetaObject::invokeMethod(&console, "flushPending", Qt::DirectConnection));
+}
+
+// ArbSh's terminal, scrollback first, one line per row.
+QString terminalText(QalamConsole &console)
+{
+    auto *terminal = console.findChild<TerminalView *>(QStringLiteral("consoleTerminal"));
+    QStringList lines;
+    for (int row = -terminal->scrollbackLines(); row < terminal->rows(); ++row) {
+        lines << terminal->lineText(row);
+    }
+    return lines.join(QLatin1Char('\n'));
+}
+
+// ArbSh writes Arabic to a terminal shaped, in display order and right-aligned, so compare
+// a line by its letters: presentation forms folded back, marks and spaces dropped.
+QString letters(const QString &line)
+{
+    QString out;
+    for (const QChar c : line.normalized(QString::NormalizationForm_KC)) {
+        if (not c.isSpace() and c.category() != QChar::Mark_NonSpacing) out += c;
+    }
+    return out;
+}
+
+// A row's letters in logical order whichever way it was written. The row is reversed before
+// folding, so a lam-alef ligature cell such as «ﻹ» unfolds as «لإ», not «إل».
+QStringList bothOrders(const QString &line)
+{
+    QString reversed = line;
+    std::reverse(reversed.begin(), reversed.end());
+    return {letters(line), letters(reversed)};
+}
+
+// A row's letters in any order. A row mixing Arabic and Latin is in display order, which no
+// single reversal turns back into the logical line; ArbSh's own tests check that reordering.
+QString sortedLetters(const QString &line)
+{
+    QString out = letters(line);
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+// Rows that hold exactly this text: a command's output, not the echoed command around it.
+int terminalRowsEqual(QalamConsole &console, const QString &expected)
+{
+    const QString want = letters(expected);
+    int count = 0;
+    for (const QString &line : terminalText(console).split(QLatin1Char('\n'))) {
+        if (bothOrders(line).contains(want)) ++count;
+    }
+    return count;
+}
+
+bool terminalShowsLine(QalamConsole &console, const QString &expected)
+{
+    const QString want = letters(expected);
+    for (const QString &line : terminalText(console).split(QLatin1Char('\n'))) {
+        for (const QString &have : bothOrders(line)) {
+            if (have.contains(want)) return true;
+        }
+    }
+    return false;
 }
 
 QTextCharFormat formatAt(QPlainTextEdit *output, int position)
@@ -41,6 +105,12 @@ class TestQalamConsole : public QObject
     Q_OBJECT
 
 private slots:
+    // Tests that stand in a fake arbsh must not leak it into the real-arbsh tests after them.
+    void cleanup()
+    {
+        if (m_arbshPath.isNull()) qunsetenv("QALAM_ARBSH_PATH");
+        else qputenv("QALAM_ARBSH_PATH", m_arbshPath);
+    }
     void preservesArabicAcrossSplitAnsiSequences();
     void rendersStandard256AndTrueColorSgr();
     void resetsFormattingAndClearsPendingSequences();
@@ -52,6 +122,11 @@ private slots:
     void runsATakweenProjectThroughArbSh();
     void stoppingArbShLeavesNoChildProcess();
     void matchesStandaloneArbShOutputAndExitCode();
+    void editsTheArbShLineInThePanel();
+
+private:
+    const QByteArray m_arbshPath{qEnvironmentVariableIsSet("QALAM_ARBSH_PATH")
+                                     ? qgetenv("QALAM_ARBSH_PATH") : QByteArray()};
 };
 
 void TestQalamConsole::preservesArabicAcrossSplitAnsiSequences()
@@ -273,17 +348,18 @@ void TestQalamConsole::runsATakweenProjectThroughArbSh()
           QStringLiteral("صحيح الرئيسية() {\n    اطبع \"مرحباً من لوحة قلم\".\n    إرجع ٠.\n}\n"));
 
     QalamConsole console;
+    console.resize(1600, 500);
+    console.show();
     console.setWorkingDirectory(project);
     console.setUseArbSh(true);
     QVERIFY(console.usesArbSh());
 
-    auto *input = console.findChild<QLineEdit *>(QStringLiteral("consoleInput"));
-    input->setText(QStringLiteral("تشغيل"));
-    QTest::keyClick(input, Qt::Key_Return);
-    QTRY_VERIFY2_WITH_TIMEOUT(
-        (flushConsole(console),
-         consoleOutput(console)->toPlainText().contains(QStringLiteral("مرحباً من لوحة قلم"))),
-        qPrintable(consoleOutput(console)->toPlainText()), 120000);
+    auto *terminal = console.findChild<TerminalView *>(QStringLiteral("consoleTerminal"));
+    QVERIFY(terminal->isVisible());
+    terminal->sendText(QStringLiteral("تشغيل"));
+    QTest::keyClick(terminal, Qt::Key_Return);
+    QTRY_VERIFY2_WITH_TIMEOUT(terminalShowsLine(console, QStringLiteral("مرحباً من لوحة قلم")),
+                              qPrintable(terminalText(console)), 120000);
 
     console.setUseArbSh(false);
     console.stopCmd();
@@ -327,10 +403,11 @@ void TestQalamConsole::stoppingArbShLeavesNoChildProcess()
     QalamConsole console;
     console.setUseArbSh(true);
     QVERIFY(console.usesArbSh());
-    auto *input = console.findChild<QLineEdit *>(QStringLiteral("consoleInput"));
-    input->setText(command);
-    QTest::keyClick(input, Qt::Key_Return);
-    QTRY_VERIFY_WITH_TIMEOUT(processWithMarkerRunning(marker), 30000);
+    auto *terminal = console.findChild<TerminalView *>(QStringLiteral("consoleTerminal"));
+    terminal->sendText(command);
+    QTest::keyClick(terminal, Qt::Key_Return);
+    QTRY_VERIFY2_WITH_TIMEOUT(processWithMarkerRunning(marker),
+                              qPrintable(terminalText(console)), 30000);
 
     console.stopCmd();
     QTRY_VERIFY_WITH_TIMEOUT(not processWithMarkerRunning(marker), 15000);
@@ -380,20 +457,88 @@ void TestQalamConsole::matchesStandaloneArbShOutputAndExitCode()
     QVERIFY(QDir(project + QStringLiteral("/بناء")).removeRecursively());
 
     QalamConsole console;
+    console.resize(1600, 500);
+    console.show();
     console.setWorkingDirectory(project);
     console.setUseArbSh(true);
     QVERIFY(console.usesArbSh());
-    auto *input = console.findChild<QLineEdit *>(QStringLiteral("consoleInput"));
-    input->setText(command);
-    QTest::keyClick(input, Qt::Key_Return);
-    const auto panelText = [&console]() {
-        flushConsole(console);
-        return consoleOutput(console)->toPlainText().remove(QLatin1Char('\r'));
+    auto *terminal = console.findChild<TerminalView *>(QStringLiteral("consoleTerminal"));
+    terminal->sendText(command);
+    QTest::keyClick(terminal, Qt::Key_Return);
+    // Every standalone line, in order, after the typed command, each with the same letters.
+    const auto panelMatches = [&console, &expected]() {
+        const QStringList want = expected.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+        const QStringList have = terminalText(console).split(QLatin1Char('\n'));
+        int at = 0;
+        for (const QString &line : want) {
+            const QString wanted = sortedLetters(line);
+            bool found = false;
+            while (not found and at < have.size()) found = sortedLetters(have.at(at++)) == wanted;
+            if (not found) return false;
+        }
+        return true;
     };
-    QTRY_VERIFY2_WITH_TIMEOUT(panelText().contains(expected),
+    QTRY_VERIFY2_WITH_TIMEOUT(panelMatches(),
                               qPrintable(QStringLiteral("standalone:\n%1\npanel:\n%2")
-                                             .arg(expected, panelText())),
+                                             .arg(expected, terminalText(console))),
                               120000);
+
+    console.setUseArbSh(false);
+    console.stopCmd();
+    Constants::settings().remove(Constants::SettingsKeyConsoleShell);
+}
+
+void TestQalamConsole::editsTheArbShLineInThePanel()
+{
+    // Gate item 3 of arbsh-host-v1: ArbSh's own line editor works through the panel's terminal.
+    if (qEnvironmentVariable("QALAM_ECO_INTEGRATION") != QStringLiteral("1")) {
+        QSKIP("Set QALAM_ECO_INTEGRATION=1 with a real arbsh.");
+    }
+
+    QalamConsole console;
+    console.resize(1000, 400);
+    console.show();
+    console.setUseArbSh(true);
+    QVERIFY(console.usesArbSh());
+    auto *terminal = console.findChild<TerminalView *>(QStringLiteral("consoleTerminal"));
+    const auto run = [terminal](const QString &line) {
+        terminal->sendText(line);
+        QTest::keyClick(terminal, Qt::Key_Return);
+    };
+
+    // History: ↑ brings the last command back and Return runs it again.
+    run(QStringLiteral("اطبع \"سطر السجل\""));
+    QTRY_VERIFY2_WITH_TIMEOUT(terminalRowsEqual(console, QStringLiteral("سطر السجل")) == 1,
+                              qPrintable(terminalText(console)), 30000);
+    QTest::keyClick(terminal, Qt::Key_Up);
+    QTest::keyClick(terminal, Qt::Key_Return);
+    QTRY_VERIFY2_WITH_TIMEOUT(terminalRowsEqual(console, QStringLiteral("سطر السجل")) == 2,
+                              qPrintable(terminalText(console)), 15000);
+
+    // Completion: Tab finishes the command name on the prompt line.
+    terminal->sendText(QStringLiteral("مساع"));
+    QTest::keyClick(terminal, Qt::Key_Tab);
+    QTRY_VERIFY2_WITH_TIMEOUT(terminalShowsLine(console, QStringLiteral("مساعدة")),
+                              qPrintable(terminalText(console)), 15000);
+
+    // Ctrl+C abandons that line and keeps the shell.
+    QTest::keyClick(terminal, Qt::Key_C, Qt::ControlModifier);
+    run(QStringLiteral("اطبع \"بعد الإلغاء\""));
+    QTRY_VERIFY2_WITH_TIMEOUT(terminalRowsEqual(console, QStringLiteral("بعد الإلغاء")) == 1,
+                              qPrintable(terminalText(console)), 15000);
+
+    // Multiline: an open quote continues on the next line and runs as one command.
+    run(QStringLiteral("اطبع \"سطر أول"));
+    run(QStringLiteral("سطر ثان\""));
+    QTRY_VERIFY2_WITH_TIMEOUT(terminalRowsEqual(console, QStringLiteral("سطر ثان")) == 1
+                                  and terminalRowsEqual(console, QStringLiteral("سطر أول")) == 1,
+                              qPrintable(terminalText(console)), 15000);
+
+    // Resize: ArbSh redraws its prompt against the new right edge, the cursor just left of
+    // «أربش> » (six cells) with the last column kept free.
+    console.resize(600, 400);
+    QTRY_VERIFY2_WITH_TIMEOUT(terminal->cursorPosition().x() == terminal->columns() - 8,
+                              qPrintable(terminalText(console)), 15000);
 
     console.setUseArbSh(false);
     console.stopCmd();

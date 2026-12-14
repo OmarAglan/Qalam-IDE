@@ -1,10 +1,11 @@
-#include "TerminalView.h"
+﻿#include "TerminalView.h"
 
-#include <QCoreApplication>
+#include <QApplication>
 #include <QImage>
 #include <QKeyEvent>
 #include <QSignalSpy>
 #include <QTest>
+#include <QWidget>
 
 class TestTerminalView : public QObject
 {
@@ -23,6 +24,7 @@ private slots:
     void answersTerminalQueries();
     void bracketsPastesWhenAsked();
     void drawsCellsWhereTheGridSaysTheyAre();
+    void drawsBracketsAsTheGridHoldsThemInARightToLeftApp();
 
 private:
     static QByteArray sent(QSignalSpy &spy);
@@ -140,6 +142,7 @@ void TestTerminalView::reportsGridSizeChanges()
     // The widget's size decides the grid once it is shown.
     const QSize cell = view.cellSize();
     view.resize(cell.width() * 50 + cell.width() / 2, cell.height() * 12 + 1);
+    view.setAttribute(Qt::WA_DontShowOnScreen); // runs on the real Windows plugin; no window on the desktop
     view.show();
     QTRY_COMPARE(view.columns(), 50);
     QCOMPARE(view.rows(), 12);
@@ -218,6 +221,25 @@ void TestTerminalView::drawsCellsWhereTheGridSaysTheyAre()
         }
     }
     QVERIFY(inked);
+}
+
+void TestTerminalView::drawsBracketsAsTheGridHoldsThemInARightToLeftApp()
+{
+    // Qalam runs right-to-left; the shell already put brackets in display order, so a
+    // cell holding "(" must not be mirrored to ")" when drawn.
+    const auto render = [](Qt::LayoutDirection direction) {
+        QApplication::setLayoutDirection(direction);
+        QWidget panel;
+        auto *view = new TerminalView(&panel);
+        const QSize size(view->cellSize().width() * 4, view->cellSize().height());
+        panel.resize(size);
+        view->resize(size);
+        view->feed("(");
+        return panel.grab().toImage();
+    };
+    const QImage rightToLeft = render(Qt::RightToLeft);
+    const QImage leftToRight = render(Qt::LeftToRight);
+    QCOMPARE(rightToLeft, leftToRight);
 }
 
 QTEST_MAIN(TestTerminalView)

@@ -12,6 +12,9 @@
 #include <QMutex>
 #include <QVector>
 
+class PseudoTerminal;
+class TerminalView;
+
 class QalamConsole : public QWidget {
     Q_OBJECT
 public:
@@ -54,6 +57,10 @@ private:
     QToolButton *m_shellButton{};
     QProcess *m_process{};
     QTimer *m_flushTimer{};
+    // ArbSh runs in a pseudo-terminal drawn by m_terminal; the system shell stays on m_process.
+    TerminalView *m_terminal{};
+    PseudoTerminal *m_pty{};
+    bool m_taskShown{}; // a build or run's log is on screen instead of the terminal
 
     QMutex m_pendingMutex{};
     QString m_pending{}; // staging text waiting for GUI flush
@@ -76,6 +83,8 @@ private:
     void appendAnsiText(const QString &text);
     void applySgr(const QString &parameters);
     void restartShell();
+    void showTerminal(bool shown);
+    void ptyFinished(int code);
     void setSessionState(const QString &title,
                          const QString &status,
                          const QString &state);

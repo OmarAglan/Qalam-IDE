@@ -370,6 +370,9 @@ bool TerminalView::event(QEvent *event)
 void TerminalView::paintEvent(QPaintEvent *)
 {
     QPainter painter(this);
+    // The shell already put each row in display order; a right-to-left painter would mirror
+    // "(" into ")" as it draws the cell.
+    painter.setLayoutDirection(Qt::LeftToRight);
     const QColor defaultForeground = palette().color(QPalette::Text);
     const QColor defaultBackground = palette().color(QPalette::Base);
     painter.fillRect(rect(), defaultBackground);
