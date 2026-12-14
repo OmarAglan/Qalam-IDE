@@ -27,7 +27,10 @@ jobs:
           python-version: '3.12'
       - name: Install Inno Setup
         shell: pwsh
-        run: choco install innosetup --no-progress -y
+        run: |
+          if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --no-progress -y
+          }
       - id: qt-cache
         uses: actions/cache@v4
         with:
@@ -246,18 +249,29 @@ jobs:
           $ccache = (Get-Command ccache).Source
           "CMAKE_C_COMPILER_LAUNCHER=$ccache" >> $env:GITHUB_ENV
           "CMAKE_CXX_COMPILER_LAUNCHER=$ccache" >> $env:GITHUB_ENV
+      # The built tools only change when a pin above moves.
+      - id: tools
+        uses: actions/cache@v4
+        with:
+          path: |
+            ecosystem/Baa/build-eco
+            ecosystem/Nazm/build-eco
+            ecosystem/Takween/dist
+          key: eco-tools-${{ runner.os }}-e418bc1d153a8bb431371942ce18f2f029b9ec7f-f58faf061278a610720881bde015f6e70bcbd0c7-6ee36fe20330918c82fa3291110dbd1b7b244e61-v1
       - name: Build Baa, Nazm, Takween, and ArbSh
         shell: pwsh
         run: |
-          cmake -S ecosystem/Baa -B ecosystem/Baa/build-eco -DCMAKE_BUILD_TYPE=Release
-          cmake --build ecosystem/Baa/build-eco --parallel 4
-          cmake -S ecosystem/Nazm -B ecosystem/Nazm/build-eco -DCMAKE_BUILD_TYPE=Release
-          cmake --build ecosystem/Nazm/build-eco --parallel 4
-          # Baa assembles through Nazm's «نظم» launcher found on PATH.
-          $env:PATH = "$env:GITHUB_WORKSPACE/ecosystem/Baa/build-eco:$env:GITHUB_WORKSPACE/ecosystem/Nazm/build-eco:$env:PATH"
-          ./ecosystem/Takween/scripts/build_takween.ps1 `
-            -BaaPath "$env:GITHUB_WORKSPACE/ecosystem/Baa/build-eco/baa" `
-            -BaaStdlibPath "$env:GITHUB_WORKSPACE/ecosystem/Baa/stdlib"
+          if ('${{ steps.tools.outputs.cache-hit }}' -ne 'true') {
+            cmake -S ecosystem/Baa -B ecosystem/Baa/build-eco -DCMAKE_BUILD_TYPE=Release
+            cmake --build ecosystem/Baa/build-eco --parallel 4
+            cmake -S ecosystem/Nazm -B ecosystem/Nazm/build-eco -DCMAKE_BUILD_TYPE=Release
+            cmake --build ecosystem/Nazm/build-eco --parallel 4
+            # Baa assembles through Nazm's «نظم» launcher found on PATH.
+            $env:PATH = "$env:GITHUB_WORKSPACE/ecosystem/Baa/build-eco:$env:GITHUB_WORKSPACE/ecosystem/Nazm/build-eco:$env:PATH"
+            ./ecosystem/Takween/scripts/build_takween.ps1 `
+              -BaaPath "$env:GITHUB_WORKSPACE/ecosystem/Baa/build-eco/baa" `
+              -BaaStdlibPath "$env:GITHUB_WORKSPACE/ecosystem/Baa/stdlib"
+          }
           dotnet build ecosystem/ArbSh/src_csharp/ArbSh.Console --configuration Release
       - name: Build Qalam's console test
         run: |
@@ -340,19 +354,29 @@ jobs:
           $ccache = (Get-Command ccache).Source
           "CMAKE_C_COMPILER_LAUNCHER=$ccache" >> $env:GITHUB_ENV
           "CMAKE_CXX_COMPILER_LAUNCHER=$ccache" >> $env:GITHUB_ENV
+      # The built tools only change when a pin above moves.
+      - id: tools
+        uses: actions/cache@v4
+        with:
+          path: |
+            ecosystem/Baa/build-eco
+            ecosystem/Nazm/build-eco
+            ecosystem/Takween/dist
+          key: eco-tools-${{ runner.os }}-e418bc1d153a8bb431371942ce18f2f029b9ec7f-f58faf061278a610720881bde015f6e70bcbd0c7-6ee36fe20330918c82fa3291110dbd1b7b244e61-v1
       - name: Build Baa, Nazm, Takween, and ArbSh
         run: |
-          $env:PATH = "C:\msys64\ucrt64\bin;$env:PATH"
-          gcc --version
-          cmake -S ecosystem/Baa -B ecosystem/Baa/build-eco -G 'MinGW Makefiles' -DCMAKE_BUILD_TYPE=Release
-          cmake --build ecosystem/Baa/build-eco --parallel 4
-          cmake -S ecosystem/Nazm -B ecosystem/Nazm/build-eco -G 'MinGW Makefiles' -DCMAKE_BUILD_TYPE=Release
-          cmake --build ecosystem/Nazm/build-eco --parallel 4
-          # Baa assembles through Nazm's «نظم» launcher found on PATH.
-          $env:PATH = "$env:GITHUB_WORKSPACE\ecosystem\Baa\build-eco;$env:GITHUB_WORKSPACE\ecosystem\Nazm\build-eco;$env:PATH"
-          ./ecosystem/Takween/scripts/build_takween.ps1 `
-            -BaaPath "$env:GITHUB_WORKSPACE\ecosystem\Baa\build-eco\baa.exe" `
-            -BaaStdlibPath "$env:GITHUB_WORKSPACE\ecosystem\Baa\stdlib"
+          if ('${{ steps.tools.outputs.cache-hit }}' -ne 'true') {
+            $env:PATH = "C:\msys64\ucrt64\bin;$env:PATH"
+            cmake -S ecosystem/Baa -B ecosystem/Baa/build-eco -G 'MinGW Makefiles' -DCMAKE_BUILD_TYPE=Release
+            cmake --build ecosystem/Baa/build-eco --parallel 4
+            cmake -S ecosystem/Nazm -B ecosystem/Nazm/build-eco -G 'MinGW Makefiles' -DCMAKE_BUILD_TYPE=Release
+            cmake --build ecosystem/Nazm/build-eco --parallel 4
+            # Baa assembles through Nazm's «نظم» launcher found on PATH.
+            $env:PATH = "$env:GITHUB_WORKSPACE\ecosystem\Baa\build-eco;$env:GITHUB_WORKSPACE\ecosystem\Nazm\build-eco;$env:PATH"
+            ./ecosystem/Takween/scripts/build_takween.ps1 `
+              -BaaPath "$env:GITHUB_WORKSPACE\ecosystem\Baa\build-eco\baa.exe" `
+              -BaaStdlibPath "$env:GITHUB_WORKSPACE\ecosystem\Baa\stdlib"
+          }
           dotnet build ecosystem/ArbSh/src_csharp/ArbSh.Console --configuration Release
       - name: Build Qalam's console test
         run: |
