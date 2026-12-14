@@ -225,7 +225,18 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - uses: actions/setup-dotnet@v5
+      # Skips the ~30 s SDK install when the runner image already has a match.
+      - id: sdk
+        shell: pwsh
+        run: |
+          $want = [version](Get-Content -Raw ecosystem/ArbSh/global.json | ConvertFrom-Json).sdk.version
+          $have = @(dotnet --list-sdks) | Where-Object { $_ -notmatch '^\S+-' } | ForEach-Object { [version]($_ -split ' ')[0] } |
+            Where-Object { $_.Major -eq $want.Major -and $_.Minor -eq $want.Minor -and
+              [math]::Floor($_.Build / 100) -eq [math]::Floor($want.Build / 100) -and $_ -ge $want }
+          "have=$(if ($have) { 'true' } else { 'false' })" >> $env:GITHUB_OUTPUT
+
+      - if: steps.sdk.outputs.have != 'true'
+        uses: actions/setup-dotnet@v5
         with:
           global-json-file: ecosystem/ArbSh/global.json
       - id: qt-cache
@@ -326,7 +337,18 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - uses: actions/setup-dotnet@v5
+      # Skips the ~30 s SDK install when the runner image already has a match.
+      - id: sdk
+        shell: pwsh
+        run: |
+          $want = [version](Get-Content -Raw ecosystem/ArbSh/global.json | ConvertFrom-Json).sdk.version
+          $have = @(dotnet --list-sdks) | Where-Object { $_ -notmatch '^\S+-' } | ForEach-Object { [version]($_ -split ' ')[0] } |
+            Where-Object { $_.Major -eq $want.Major -and $_.Minor -eq $want.Minor -and
+              [math]::Floor($_.Build / 100) -eq [math]::Floor($want.Build / 100) -and $_ -ge $want }
+          "have=$(if ($have) { 'true' } else { 'false' })" >> $env:GITHUB_OUTPUT
+
+      - if: steps.sdk.outputs.have != 'true'
+        uses: actions/setup-dotnet@v5
         with:
           global-json-file: ecosystem/ArbSh/global.json
       - id: qt-cache
