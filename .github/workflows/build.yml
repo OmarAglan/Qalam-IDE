@@ -37,7 +37,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: C:\Qt
-          key: qt-6.10.2-win64_mingw-tools_mingw1310-v1
+          key: qt-6.10.2-win64_mingw-tools_mingw1310-pruned-v2
       - uses: hendrikmuhs/ccache-action@v1.2
         with:
           key: ${{ github.job }}
@@ -52,6 +52,12 @@ jobs:
       - name: Bootstrap, build, test, and package standalone Qalam
         shell: pwsh
         run: .\scripts\bootstrap-windows.ps1 -SkipWinget -BuildTests -SkipCompiler -BaaLspSourceDir ecosystem/Baa-LSP
+      # Halves the cached Qt: QML static libraries, SBOMs, and MinGW's gdb Python
+      # are unused by this Widgets-only, -SkipCompiler build.
+      - name: Trim Qt before caching it
+        if: steps.qt-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: Remove-Item -Recurse -Force -ErrorAction SilentlyContinue C:\Qt\6.10.2\mingw_64\lib\libQt6QmlLS.a, C:\Qt\6.10.2\mingw_64\lib\libQt6QmlDom.a, C:\Qt\6.10.2\mingw_64\sbom, C:\Qt\Tools\mingw1310_64\opt
       - name: Build standalone installer
         shell: pwsh
         run: .\scripts\build_installer.ps1 -Version 3.7.0 -BuildDir build/windows-release -BaaLspExecutable ecosystem/Baa-LSP/build/windows-release/baa-lsp.exe -SkipBuild
@@ -355,7 +361,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: C:\Qt
-          key: qt-6.10.2-win64_mingw-tools_mingw1310-v1
+          key: qt-6.10.2-win64_mingw-tools_mingw1310-pruned-v2
       # The same C:\Qt layout scripts/bootstrap-windows.ps1 installs, so both
       # Windows jobs share one cache entry.
       - name: Install Qt 6.10.2 and its MinGW 13.1
@@ -364,6 +370,8 @@ jobs:
             python -m pip install aqtinstall
             python -m aqt install-qt -O C:\Qt windows desktop 6.10.2 win64_mingw
             python -m aqt install-tool -O C:\Qt windows desktop tools_mingw1310 qt.tools.win64_mingw1310
+            # Unused here; see the Windows job's trim step.
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue C:\Qt\6.10.2\mingw_64\lib\libQt6QmlLS.a, C:\Qt\6.10.2\mingw_64\lib\libQt6QmlDom.a, C:\Qt\6.10.2\mingw_64\sbom, C:\Qt\Tools\mingw1310_64\opt
           }
           "QALAM_QT_DIR=C:\Qt\6.10.2\mingw_64" >> $env:GITHUB_ENV
           "QALAM_MINGW_BIN=C:\Qt\Tools\mingw1310_64\bin" >> $env:GITHUB_ENV
