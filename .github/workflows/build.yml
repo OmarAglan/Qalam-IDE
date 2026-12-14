@@ -133,7 +133,7 @@ jobs:
           cmake -S . -B build/linux-release -DCMAKE_BUILD_TYPE=Release -DQALAM_BUILD_TESTS=ON \
             -DCMAKE_PREFIX_PATH="$QALAM_QT_DIR"
           cmake --build build/linux-release --parallel "$(nproc)"
-          QT_QPA_PLATFORM=offscreen ctest --test-dir build/linux-release --output-on-failure
+          QT_QPA_PLATFORM=offscreen ctest --test-dir build/linux-release --output-on-failure --parallel "$(nproc)"
           cmake -S ecosystem/Baa-LSP -B ecosystem/Baa-LSP/build \
             -DCMAKE_BUILD_TYPE=Release -DBAA_LSP_BUILD_TESTS=OFF
           cmake --build ecosystem/Baa-LSP/build --parallel "$(nproc)"

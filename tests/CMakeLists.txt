@@ -70,6 +70,8 @@ if(WIN32)
     # backend cannot expose HWND styles or non-client hit-test behavior, which
     # is exactly where frameless resize, maximize and Snap regressions occur.
     add_qalam_test(test_windows_frame TestWindowsFrame.cpp windows)
+    # Real top-level windows and focus; keep it off other tests' turf.
+    set_tests_properties(test_windows_frame PROPERTIES RUN_SERIAL TRUE)
     target_sources(test_windows_frame PRIVATE ../qalam/resources.qrc)
 endif()
 add_qalam_test(test_workspace_file_service TestWorkspaceFileService.cpp)

@@ -165,7 +165,7 @@ if ($BuildTests) {
     # Build the complete configured test graph so newly registered CTest targets
     # cannot be skipped by a stale hard-coded executable list.
     Invoke-Native -FilePath $CMakeProgram -Arguments @('--build', $BuildDir, '--parallel', "$Jobs")
-    Invoke-Native -FilePath $CTestProgram -Arguments @('--test-dir', $BuildDir, '--output-on-failure')
+    Invoke-Native -FilePath $CTestProgram -Arguments @('--test-dir', $BuildDir, '--output-on-failure', '--parallel', "$Jobs")
 }
 
 Write-Host "Built Qalam successfully:" -ForegroundColor Green
