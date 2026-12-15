@@ -40,6 +40,8 @@ public:
 
     void sendText(const QString &text);
     void paste(const QString &text);
+    // The dragged-over cells as text: Arabic rows come back in reading order, unshaped.
+    QString selectedText() const;
 
 signals:
     // Bytes for the program: keys, pastes, and the terminal's replies to queries.
@@ -54,6 +56,8 @@ protected:
     void keyPressEvent(QKeyEvent *event) override;
     void inputMethodEvent(QInputMethodEvent *event) override;
     void wheelEvent(QWheelEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
     void focusInEvent(QFocusEvent *event) override;
     void focusOutEvent(QFocusEvent *event) override;
 
@@ -75,6 +79,8 @@ private:
     Cell toCell(VTermScreenCell cell) const;
     QVector<Cell> rowCells(int row) const;
     void fitGridToWidget();
+    QPoint cellAt(const QPointF &position) const; // x is the column, y the row as rowCells() counts
+    bool isSelected(int row, int column) const;
 
     VTerm *m_vterm{};
     VTermScreen *m_screen{};
@@ -87,4 +93,7 @@ private:
     bool m_alternateScreen{};
     QSizeF m_cell{};
     QByteArray m_title{};
+    bool m_selected{};
+    QPoint m_selectionAnchor{};
+    QPoint m_selectionEnd{};
 };

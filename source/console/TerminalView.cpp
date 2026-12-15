@@ -7,8 +7,12 @@
 #include <QGuiApplication>
 #include <QInputMethodEvent>
 #include <QKeyEvent>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QWheelEvent>
+
+#include <algorithm>
+#include <string>
 
 namespace {
 
@@ -65,6 +69,59 @@ bool isShellControlKey(const QKeyEvent *event)
     }
 }
 
+bool isRightToLeft(char32_t c)
+{
+    const QChar::Direction direction = QChar::direction(c);
+    return direction == QChar::DirR or direction == QChar::DirAL;
+}
+
+bool isLeftToRightOrNumber(char32_t c)
+{
+    const QChar::Direction direction = QChar::direction(c);
+    return direction == QChar::DirL or direction == QChar::DirEN or direction == QChar::DirAN;
+}
+
+// A row holding Arabic as ArbSh draws it (shaped, brackets mirrored, display order) back to the
+// text it printed. shortcut: undoes the common runs (Arabic, Latin words, numbers), not the whole
+// bidi algorithm; a number followed by Latin after Arabic copies as one run. Map visual to logical
+// positions properly if copies of such rows come out wrong.
+QString logicalText(const QString &row)
+{
+    std::u32string text = row.trimmed().toStdU32String();
+    if (std::none_of(text.cbegin(), text.cend(), isRightToLeft)) return row;
+    std::reverse(text.begin(), text.end());
+    for (size_t i = 0; i < text.size();) {
+        size_t base = i;
+        while (base < text.size() and QChar::category(text[base]) == QChar::Mark_NonSpacing) ++base;
+        if (base == text.size()) break;
+        if (not isLeftToRightOrNumber(text[base])) {
+            // Displayed, an Arabic mark follows its letter; reversed, it comes before it.
+            std::rotate(text.begin() + i, text.begin() + base, text.begin() + base + 1);
+            text[i] = QChar::mirroredChar(text[i]);
+            i = base + 1;
+            continue;
+        }
+        // Latin words and numbers were drawn left to right inside the row; turn them back.
+        size_t spanEnd = base;
+        while (spanEnd < text.size() and not isRightToLeft(text[spanEnd])) ++spanEnd;
+        const bool latin = std::any_of(text.begin() + base, text.begin() + spanEnd,
+                                       [](char32_t c) { return QChar::direction(c) == QChar::DirL; });
+        size_t last = base;
+        for (size_t j = base; j < spanEnd and (latin or not QChar::isSpace(text[j])); ++j) {
+            if (isLeftToRightOrNumber(text[j])) last = j;
+        }
+        std::reverse(text.begin() + i, text.begin() + last + 1);
+        i = last + 1;
+    }
+    QString logical;
+    for (const QChar c : QString::fromStdU32String(text)) {
+        const char16_t u = c.unicode();
+        const bool presentationForm = (u >= 0xFB50 and u <= 0xFDFF) or (u >= 0xFE70 and u <= 0xFEFE);
+        logical += presentationForm ? QString(c).normalized(QString::NormalizationForm_KC) : QString(c);
+    }
+    return logical;
+}
+
 } // namespace
 
 struct TerminalViewCallbacks {
@@ -119,6 +176,9 @@ struct TerminalViewCallbacks {
         TerminalView *terminal = view(user);
         terminal->m_scrollback.append(QVector<VTermScreenCell>(cells, cells + columns));
         if (terminal->m_scrollback.size() > ScrollbackLimit) terminal->m_scrollback.removeFirst();
+        // Every row moved up one; the selection moves with its text.
+        terminal->m_selectionAnchor.ry() -= 1;
+        terminal->m_selectionEnd.ry() -= 1;
         // Someone reading scrollback keeps the same lines in view as new ones arrive.
         if (terminal->m_scrollOffset > 0) {
             terminal->m_scrollOffset = qMin(terminal->m_scrollOffset + 1,
@@ -133,6 +193,8 @@ struct TerminalViewCallbacks {
         TerminalView *terminal = view(user);
         if (terminal->m_scrollback.isEmpty()) return 0;
         const QVector<VTermScreenCell> line = terminal->m_scrollback.takeLast();
+        terminal->m_selectionAnchor.ry() += 1;
+        terminal->m_selectionEnd.ry() += 1;
         VTermScreenCell blank{};
         blank.width = 1;
         vterm_state_get_default_colors(vterm_obtain_state(terminal->m_vterm), &blank.fg, &blank.bg);
@@ -149,6 +211,7 @@ struct TerminalViewCallbacks {
         TerminalView *terminal = view(user);
         terminal->m_scrollback.clear();
         terminal->m_scrollOffset = 0;
+        terminal->m_selected = false;
         terminal->update();
         return 1;
     }
@@ -224,6 +287,7 @@ void TerminalView::setGridSize(int columns, int rows)
     if (columns == m_columns and rows == m_rows) return;
     m_columns = columns;
     m_rows = rows;
+    m_selected = false; // reflow moves text between rows
     vterm_set_size(m_vterm, rows, columns);
     vterm_screen_flush_damage(m_screen);
     update();
@@ -293,6 +357,27 @@ void TerminalView::paste(const QString &text)
     vterm_keyboard_end_paste(m_vterm);
 }
 
+QString TerminalView::selectedText() const
+{
+    if (not m_selected) return {};
+    const auto [from, to] = std::minmax(m_selectionAnchor, m_selectionEnd, [](QPoint a, QPoint b) {
+        return std::pair(a.y(), a.x()) < std::pair(b.y(), b.x());
+    });
+    QStringList lines;
+    for (int row = from.y(); row <= to.y(); ++row) {
+        const QVector<Cell> cells = rowCells(row);
+        const int last = row == to.y() ? to.x() : m_columns - 1;
+        QString line;
+        for (int column = row == from.y() ? from.x() : 0; column <= last and column < cells.size(); ++column) {
+            const Cell &cell = cells.at(column);
+            if (not cell.continuation) line += cell.text.isEmpty() ? QStringLiteral(" ") : cell.text;
+        }
+        while (line.endsWith(QLatin1Char(' '))) line.chop(1);
+        lines.append(logicalText(line));
+    }
+    return lines.join(QLatin1Char('\n'));
+}
+
 TerminalView::Cell TerminalView::toCell(VTermScreenCell source) const
 {
     Cell cell;
@@ -349,6 +434,21 @@ void TerminalView::fitGridToWidget()
                 static_cast<int>(height() / m_cell.height()));
 }
 
+QPoint TerminalView::cellAt(const QPointF &position) const
+{
+    const int column = qBound(0, static_cast<int>(position.x() / m_cell.width()), m_columns - 1);
+    const int row = qBound(0, static_cast<int>(position.y() / m_cell.height()), m_rows - 1);
+    return QPoint(column, row - m_scrollOffset);
+}
+
+bool TerminalView::isSelected(int row, int column) const
+{
+    if (not m_selected) return false;
+    const auto key = [](QPoint cell) { return std::pair(cell.y(), cell.x()); };
+    const auto [from, to] = std::minmax(key(m_selectionAnchor), key(m_selectionEnd));
+    return from <= std::pair(row, column) and std::pair(row, column) <= to;
+}
+
 bool TerminalView::event(QEvent *event)
 {
     if (event->type() == QEvent::KeyPress) {
@@ -391,7 +491,7 @@ void TerminalView::paintEvent(QPaintEvent *)
             const int span = x + 1 < cells.size() and cells.at(x + 1).continuation ? 2 : 1;
             QColor foreground = cell.foreground.isValid() ? cell.foreground : defaultForeground;
             QColor background = cell.background.isValid() ? cell.background : defaultBackground;
-            if (cell.reverse) std::swap(foreground, background);
+            if (cell.reverse != isSelected(y - m_scrollOffset, x)) std::swap(foreground, background);
             const QRectF box(x * cellWidth, y * cellHeight, span * cellWidth, cellHeight);
             if (background != defaultBackground) painter.fillRect(box, background);
             if (cell.text.isEmpty() or cell.text == QStringLiteral(" ")) continue;
@@ -449,6 +549,14 @@ void TerminalView::keyPressEvent(QKeyEvent *event)
     const bool control = modifiers & Qt::ControlModifier;
     const bool alt = modifiers & Qt::AltModifier;
 
+    // Ctrl+Shift+C copies; so does Ctrl+C while text is selected, as in Windows Terminal.
+    if (event->key() == Qt::Key_C and (modifiers == (Qt::ControlModifier | Qt::ShiftModifier)
+                                       or (modifiers == Qt::ControlModifier and m_selected))) {
+        if (m_selected) QGuiApplication::clipboard()->setText(selectedText());
+        m_selected = false;
+        update();
+        return;
+    }
     if (event->key() == Qt::Key_V and modifiers == (Qt::ControlModifier | Qt::ShiftModifier)) {
         paste(QGuiApplication::clipboard()->text());
     } else if (const VTermKey key = terminalKey(event->key()); key != VTERM_KEY_NONE) {
@@ -473,6 +581,7 @@ void TerminalView::keyPressEvent(QKeyEvent *event)
         return;
     }
     m_scrollOffset = 0;
+    m_selected = false;
     update();
 }
 
@@ -488,6 +597,22 @@ void TerminalView::wheelEvent(QWheelEvent *event)
     m_scrollOffset = qBound(0, m_scrollOffset + lines, static_cast<int>(m_scrollback.size()));
     update();
     event->accept();
+}
+
+void TerminalView::mousePressEvent(QMouseEvent *event)
+{
+    if (event->button() != Qt::LeftButton) return QWidget::mousePressEvent(event);
+    m_selectionAnchor = m_selectionEnd = cellAt(event->position());
+    m_selected = false; // a click without a drag selects nothing
+    update();
+}
+
+void TerminalView::mouseMoveEvent(QMouseEvent *event)
+{
+    if (not (event->buttons() & Qt::LeftButton)) return QWidget::mouseMoveEvent(event);
+    m_selectionEnd = cellAt(event->position());
+    m_selected = true;
+    update();
 }
 
 void TerminalView::focusInEvent(QFocusEvent *event)

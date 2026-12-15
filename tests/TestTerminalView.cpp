@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QImage>
 #include <QKeyEvent>
+#include <QMouseEvent>
 #include <QSignalSpy>
 #include <QTest>
 #include <QWidget>
@@ -25,6 +26,7 @@ private slots:
     void bracketsPastesWhenAsked();
     void drawsCellsWhereTheGridSaysTheyAre();
     void drawsBracketsAsTheGridHoldsThemInARightToLeftApp();
+    void copiesADraggedSelectionAsText();
 
 private:
     static QByteArray sent(QSignalSpy &spy);
@@ -240,6 +242,29 @@ void TestTerminalView::drawsBracketsAsTheGridHoldsThemInARightToLeftApp()
     const QImage rightToLeft = render(Qt::RightToLeft);
     const QImage leftToRight = render(Qt::LeftToRight);
     QCOMPARE(rightToLeft, leftToRight);
+}
+
+void TestTerminalView::copiesADraggedSelectionAsText()
+{
+    TerminalView view;
+    view.setGridSize(30, 4);
+    // Rows as ArbSh draws «كتبَ (abc 12)» and «لا 12 34»: shaped, brackets mirrored, display order.
+    view.feed(QStringLiteral(u"(abc 12) \uFE90\u064E\uFE98\uFEDB\r\nls -la\r\n34 12 \uFEFB").toUtf8());
+    const QSizeF cell = view.cellSize();
+    const auto mouse = [&](QEvent::Type type, int column, int row, Qt::MouseButtons buttons) {
+        const QPointF at((column + 0.5) * cell.width(), (row + 0.5) * cell.height());
+        QMouseEvent event(type, at, view.mapToGlobal(at), Qt::LeftButton, buttons, Qt::NoModifier);
+        QApplication::sendEvent(&view, &event);
+    };
+
+    mouse(QEvent::MouseButtonPress, 0, 0, Qt::LeftButton);
+    mouse(QEvent::MouseMove, 9, 2, Qt::LeftButton);
+    mouse(QEvent::MouseButtonRelease, 9, 2, Qt::NoButton);
+    QCOMPARE(view.selectedText(), QStringLiteral(u"كتبَ (abc 12)\nls -la\nلا 12 34"));
+
+    mouse(QEvent::MouseButtonPress, 3, 1, Qt::LeftButton);
+    mouse(QEvent::MouseButtonRelease, 3, 1, Qt::NoButton);
+    QCOMPARE(view.selectedText(), QString());
 }
 
 QTEST_MAIN(TestTerminalView)
