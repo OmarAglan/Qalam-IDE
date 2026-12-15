@@ -24,7 +24,6 @@
 #include <QMenu>
 #include <QStandardPaths>
 #include <QDeadlineTimer>
-#include <QUuid>
 #include <utility>
 
 namespace {
@@ -283,10 +282,6 @@ void QalamConsole::startCmd()
                 // In a terminal ArbSh edits its own line (completion, history) and
                 // writes Arabic shaped and in display order, which m_terminal draws as is.
                 env.insert("TERM", "xterm-256color");
-                // ArbSh before 0.9.3 relaunches itself in Windows Terminal unless it sees WT_SESSION;
-                // this panel is the terminal it wants. shortcut: borrows WT's marker, drop it once
-                // the kit pins ArbSh 0.9.3, which trusts any host that sets TERM.
-                env.insert("WT_SESSION", QUuid::createUuid().toString(QUuid::WithoutBraces));
                 showTerminal(not m_taskShown);
                 if (m_pty->start(arbsh, {QStringLiteral("--interactive")}, m_workingDirectory,
                                  env, m_terminal->columns(), m_terminal->rows())) {
