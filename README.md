@@ -50,6 +50,26 @@ Unsaved documents are analyzed in memory, results are tied to the exact document
 
 For the detailed feature state and remaining production work, see the [roadmap](documents/ROADMAP.md).
 
+## Arabic text support and limits
+
+Qalam does not implement Unicode bidi or OpenType shaping itself, and makes no
+conformance claim of its own:
+
+- **Editor:** text layout, shaping, and bidi come from Qt 6's text engine, which
+  shapes through HarfBuzz using the font's OpenType tables. Every line is laid
+  out right to left, including lines of Latin-only code. Qalam does not test
+  Qt against Unicode's `BidiTest.txt`.
+- **Shared corpus:** the editor passes every grapheme case and every cursor and
+  selection case of
+  [`eco-arabic-text-corpus-v1`](https://github.com/RuqoomTech/ArbSh/tree/main/corpus/eco-arabic-text-corpus-v1)
+  except two deliberate differences: backspace removes one combining mark
+  rather than the whole cluster, and an arrow key collapses a selection to its
+  edge. Clipboard cases pass. The corpus's wrapping and path cases describe
+  terminal cells and do not apply to the editor.
+- **Terminal panel:** draws each cell exactly as the program wrote it, with no
+  bidi or shaping of its own. ArbSh writes rows already shaped and ordered;
+  Arabic printed by other programs appears unjoined and in logical order.
+
 ## Build and run
 
 Qalam requires Qt 6 with Widgets and SVG support, CMake 3.21 or newer, and a
