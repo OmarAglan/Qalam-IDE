@@ -2,6 +2,11 @@
 #include "QalamEditor.h"
 
 #include <QApplication>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QHash>
 #include <QTest>
 
 namespace {
@@ -22,6 +27,59 @@ void press(QalamEditor *editor, Qt::Key key, Qt::KeyboardModifiers modifiers = Q
 {
     QTest::keyClick(editor, key, modifiers);
 }
+
+QJsonArray corpusCases(const char *file)
+{
+    QFile json(QStringLiteral(QALAM_CORPUS_DIR "/") + QLatin1String(file));
+    if (!json.open(QIODevice::ReadOnly)) qFatal("missing corpus file %s", file);
+    return QJsonDocument::fromJson(json.readAll()).object().value(QStringLiteral("cases")).toArray();
+}
+
+void addCorpusRows(const char *file)
+{
+    QTest::addColumn<QJsonObject>("c");
+    for (const QJsonValue &value : corpusCases(file)) {
+        const QJsonObject c = value.toObject();
+        QTest::newRow(c.value(QStringLiteral("id")).toString().toUtf8().constData()) << c;
+    }
+}
+
+// The corpus counts code points; Qt positions count UTF-16 units.
+int toUtf16(const QString &text, int codePoints)
+{
+    int index = 0;
+    for (int i = 0; i < codePoints && index < text.size(); ++i)
+        index += text.at(index).isHighSurrogate() ? 2 : 1;
+    return index;
+}
+
+int toCodePoints(const QString &text, int utf16)
+{
+    return int(text.left(utf16).toUcs4().size());
+}
+
+// Corpus ops as Qalam's keys. Every editor line is right-to-left with logical
+// arrow movement, so Left is the next cluster and Right the previous one.
+void apply(QalamEditor *editor, const QString &op)
+{
+    if (op.startsWith(QLatin1String("insert:"))) {
+        // keyClicks only types ASCII, so each character goes as a key event's text.
+        for (const char32_t ch : op.mid(7).toUcs4())
+            QTest::sendKeyEvent(QTest::Click, editor, Qt::Key_unknown, QString::fromUcs4(&ch, 1), Qt::NoModifier);
+        return;
+    }
+    const bool shift = op.startsWith(QLatin1String("shift+"));
+    const QString name = shift ? op.mid(6) : op;
+    const Qt::KeyboardModifiers modifiers = shift ? Qt::ShiftModifier : Qt::NoModifier;
+    if (name == QLatin1String("next")) press(editor, Qt::Key_Left, modifiers);
+    else if (name == QLatin1String("previous")) press(editor, Qt::Key_Right, modifiers);
+    else if (name == QLatin1String("home")) press(editor, Qt::Key_Home, modifiers);
+    else if (name == QLatin1String("end")) press(editor, Qt::Key_End, modifiers);
+    else if (name == QLatin1String("backspace")) press(editor, Qt::Key_Backspace);
+    else if (name == QLatin1String("delete")) press(editor, Qt::Key_Delete);
+    else if (name == QLatin1String("select-all")) press(editor, Qt::Key_A, Qt::ControlModifier);
+    else qFatal("unknown corpus op %s", qPrintable(op));
+}
 }
 
 // Keyboard-only Arabic editing contract. Lines are right-to-left, so the arrow
@@ -39,6 +97,10 @@ private slots:
     void caretMovesNeverSplitClustersOrSurrogates();
     void diagnosticRangesAreExactAfterSupplementaryCharacters();
     void emptyDiagnosticRangesStillCoverOneCharacter();
+    void corpusGraphemes_data() { addCorpusRows("grapheme.json"); }
+    void corpusGraphemes();
+    void corpusEdits_data();
+    void corpusEdits();
 
 private:
     QalamDocumentModel *m_model{};
@@ -173,6 +235,86 @@ void TestArabicEditing::emptyDiagnosticRangesStillCoverOneCharacter()
     range = m_editor->diagnosticRange(diagnostic);
     QCOMPARE(range.first, 6);
     QCOMPARE(range.second, 7);
+}
+
+// Shared eco-arabic-text-corpus-v1: the clusters are the stretches between the
+// caret's stops as Left walks the line.
+void TestArabicEditing::corpusGraphemes()
+{
+    QFETCH(QJsonObject, c);
+    const QString text = c.value(QStringLiteral("text")).toString();
+    m_editor->setPlainText(text);
+    place(m_editor, 0);
+    QStringList clusters;
+    for (int from = 0; from < text.size();) {
+        press(m_editor, Qt::Key_Left);
+        const int to = m_editor->textCursor().position();
+        QVERIFY2(to > from, "the caret stopped moving before the end of the line");
+        clusters << text.mid(from, to - from);
+        from = to;
+    }
+    QStringList expected;
+    for (const QJsonValue &cluster : c.value(QStringLiteral("clusters")).toArray())
+        expected << cluster.toString();
+    QCOMPARE(clusters, expected);
+}
+
+void TestArabicEditing::corpusEdits_data()
+{
+    QTest::addColumn<QJsonObject>("c");
+    for (const char *file : {"cursor.json", "selection.json"}) {
+        for (const QJsonValue &value : corpusCases(file)) {
+            const QJsonObject c = value.toObject();
+            QTest::newRow(c.value(QStringLiteral("id")).toString().toUtf8().constData()) << c;
+        }
+    }
+}
+
+void TestArabicEditing::corpusEdits()
+{
+    QFETCH(QJsonObject, c);
+    // Cases where Qalam keeps its editor convention on purpose. They must keep
+    // differing, so the test flags them if Qalam ever starts matching.
+    static const QHash<QString, const char *> qalamDiffers{
+        // Backspace removes one mark so a wrong haraka can be fixed alone
+        // (backspaceRemovesOneMarkAndDeleteRemovesTheCluster).
+        {QStringLiteral("cursor-backspace-removes-cluster"),
+         "Qalam's backspace removes one mark, the corpus removes the cluster"},
+        // An arrow key collapses a selection to its edge, as GUI editors do.
+        {QStringLiteral("selection-plain-move-clears"),
+         "Qalam collapses the selection to its edge, the corpus moves one cluster further"},
+    };
+    const QString text = c.value(QStringLiteral("text")).toString();
+    m_editor->setPlainText(text);
+    place(m_editor, toUtf16(text, c.value(QStringLiteral("caret")).toInt()));
+    for (const QJsonValue &op : c.value(QStringLiteral("ops")).toArray())
+        apply(m_editor, op.toString());
+
+    const QJsonObject expect = c.value(QStringLiteral("expect")).toObject();
+    const QString result = m_editor->toPlainText();
+    const QTextCursor cursor = m_editor->textCursor();
+    QStringList mismatches;
+    if (result != expect.value(QStringLiteral("text")).toString())
+        mismatches << QStringLiteral("text is \"%1\"").arg(result);
+    const int caret = toCodePoints(result, cursor.position());
+    if (caret != expect.value(QStringLiteral("caret")).toInt())
+        mismatches << QStringLiteral("caret is %1").arg(caret);
+    if (expect.contains(QStringLiteral("selection"))) {
+        const QJsonValue selection = expect.value(QStringLiteral("selection"));
+        const QJsonArray range{toCodePoints(result, cursor.selectionStart()), toCodePoints(result, cursor.selectionEnd())};
+        if (selection.isNull() ? cursor.hasSelection() : selection.toArray() != range)
+            mismatches << QStringLiteral("selection is [%1, %2]").arg(range.at(0).toInt()).arg(range.at(1).toInt());
+        if (cursor.selectedText() != expect.value(QStringLiteral("selected")).toString())
+            mismatches << QStringLiteral("selected is \"%1\"").arg(cursor.selectedText());
+    }
+
+    const QString id = c.value(QStringLiteral("id")).toString();
+    if (qalamDiffers.contains(id)) {
+        QVERIFY2(!mismatches.isEmpty(), "Qalam now matches the corpus here; drop the case from qalamDiffers");
+        qInfo("declared difference: %s (%s)", qalamDiffers.value(id), qPrintable(mismatches.join(QStringLiteral(", "))));
+        return;
+    }
+    QVERIFY2(mismatches.isEmpty(), qPrintable(mismatches.join(QStringLiteral(", "))));
 }
 
 QTEST_MAIN(TestArabicEditing)

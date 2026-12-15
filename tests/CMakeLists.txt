@@ -108,6 +108,8 @@ add_qalam_test(test_completion_history TestCompletionHistory.cpp)
 add_qalam_test(test_syntax_highlighter TestSyntaxHighlighter.cpp)
 add_qalam_test(test_workspace_edit TestWorkspaceEdit.cpp)
 add_qalam_test(test_arabic_editing TestArabicEditing.cpp)
+target_compile_definitions(test_arabic_editing PRIVATE
+    QALAM_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/eco-arabic-text-corpus-v1")
 add_qalam_test(test_text_position TestTextPosition.cpp)
 add_qalam_test(test_keybindings TestKeybindings.cpp)
 add_qalam_test(test_auto_save TestAutoSave.cpp)
