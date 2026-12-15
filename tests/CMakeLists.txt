@@ -138,6 +138,8 @@ target_compile_definitions(test_pseudo_terminal PRIVATE
     QALAM_PTY_PROBE_PATH="$<TARGET_FILE:qalam_pty_probe>")
 # Real fonts on Windows: offscreen draws no glyphs, so it cannot catch a mirrored bracket.
 add_qalam_test(test_terminal_view TestTerminalView.cpp windows)
+target_compile_definitions(test_terminal_view PRIVATE
+    QALAM_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/eco-arabic-text-corpus-v1")
 
 add_qalam_test(test_baa_language_client TestBaaLanguageClient.cpp)
 add_dependencies(test_baa_language_client qalam_fake_baa_lsp)

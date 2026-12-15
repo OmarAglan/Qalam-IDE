@@ -82,9 +82,9 @@ bool isLeftToRightOrNumber(char32_t c)
 }
 
 // A row holding Arabic as ArbSh draws it (shaped, brackets mirrored, display order) back to the
-// text it printed. shortcut: undoes the common runs (Arabic, Latin words, numbers), not the whole
-// bidi algorithm; a number followed by Latin after Arabic copies as one run. Map visual to logical
-// positions properly if copies of such rows come out wrong.
+// text it printed: undoes the runs (Arabic, Latin words, numbers). Some rows come from more than one
+// text (ملف 12 abc and ملف abc 12 draw alike), so this returns one of them; ArbSh's
+// eco-arabic-text-corpus-v1 clipboard cases list those texts and test_terminal_view checks them.
 QString logicalText(const QString &row)
 {
     std::u32string text = row.trimmed().toStdU32String();

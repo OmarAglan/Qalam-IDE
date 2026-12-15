@@ -1,6 +1,10 @@
 ﻿#include "TerminalView.h"
 
 #include <QApplication>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QImage>
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -27,6 +31,8 @@ private slots:
     void drawsCellsWhereTheGridSaysTheyAre();
     void drawsBracketsAsTheGridHoldsThemInARightToLeftApp();
     void copiesADraggedSelectionAsText();
+    void copiesCorpusClipboardRows_data();
+    void copiesCorpusClipboardRows();
 
 private:
     static QByteArray sent(QSignalSpy &spy);
@@ -265,6 +271,48 @@ void TestTerminalView::copiesADraggedSelectionAsText()
     mouse(QEvent::MouseButtonPress, 3, 1, Qt::LeftButton);
     mouse(QEvent::MouseButtonRelease, 3, 1, Qt::NoButton);
     QCOMPARE(view.selectedText(), QString());
+}
+
+// clipboard.json is copied from ArbSh's corpus/eco-arabic-text-corpus-v1 (draft.2, ArbSh d0322ec).
+void TestTerminalView::copiesCorpusClipboardRows_data()
+{
+    QTest::addColumn<QString>("row");
+    QTest::addColumn<QStringList>("accepted");
+    QFile file(QStringLiteral(QALAM_CORPUS_DIR "/clipboard.json"));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QJsonObject corpus = QJsonDocument::fromJson(file.readAll()).object();
+    QCOMPARE(corpus.value(QStringLiteral("category")).toString(), QStringLiteral("clipboard"));
+    const QJsonArray cases = corpus.value(QStringLiteral("cases")).toArray();
+    QVERIFY(not cases.isEmpty());
+    for (const QJsonValue &value : cases) {
+        const QJsonObject c = value.toObject();
+        // The panel holds only rows, so any text ArbSh writes as the same row is an honest copy.
+        QStringList accepted{c.value(QStringLiteral("logical")).toString()};
+        for (const QJsonValue &equivalent : c.value(QStringLiteral("equivalent")).toArray())
+            accepted.append(equivalent.toString());
+        QTest::newRow(c.value(QStringLiteral("id")).toString().toUtf8().constData())
+            << c.value(QStringLiteral("row")).toString() << accepted;
+    }
+}
+
+void TestTerminalView::copiesCorpusClipboardRows()
+{
+    QFETCH(QString, row);
+    QFETCH(QStringList, accepted);
+    TerminalView view;
+    view.setGridSize(40, 2);
+    view.feed(row.toUtf8());
+    const QSizeF cell = view.cellSize();
+    const auto mouse = [&](QEvent::Type type, int column, Qt::MouseButtons buttons) {
+        const QPointF at((column + 0.5) * cell.width(), 0.5 * cell.height());
+        QMouseEvent event(type, at, view.mapToGlobal(at), Qt::LeftButton, buttons, Qt::NoModifier);
+        QApplication::sendEvent(&view, &event);
+    };
+    mouse(QEvent::MouseButtonPress, 0, Qt::LeftButton);
+    mouse(QEvent::MouseMove, 39, Qt::LeftButton);
+    mouse(QEvent::MouseButtonRelease, 39, Qt::NoButton);
+    const QString copied = view.selectedText();
+    QVERIFY2(accepted.contains(copied), qPrintable(QStringLiteral("copied «%1», expected one of «%2»").arg(copied, accepted.join(QStringLiteral("», «")))));
 }
 
 QTEST_MAIN(TestTerminalView)
